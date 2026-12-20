@@ -308,28 +308,36 @@ $("#findNext").onclick = () => { findPage++; guard(doFind)(); };
 async function loadManage() {
   const { rooms, equipment } = await api("/api/catalog");
   $("#roomAdmin").innerHTML = `<tr><th>합주실</th><th class="num">수용</th><th class="num">시간당</th><th>상태</th><th></th></tr>` +
-    rooms.map((r) => `<tr><td><b>${esc(r.name)}</b><span class="sub">${esc((r.description || "").split(/\n/).filter(Boolean).join(", "))}</span></td><td class="num">${r.capacity}명</td><td class="num">${won(r.hourly_rate)}</td>
+    rooms.map((r) => `<tr><td><b>${esc(r.name)}</b><span class="sub">${esc((r.description || "").split(/\n/).filter(Boolean).join(", "))}</span></td><td class="num"><input type="number" min="1" value="${r.capacity}" data-cap="${r.room_id}" style="width:70px"></td><td class="num"><input type="number" min="0" step="1000" value="${r.hourly_rate}" data-rate="${r.room_id}" style="width:100px"></td>
       <td><select data-room="${r.room_id}"><option value="AVAILABLE" ${r.status === "AVAILABLE" ? "selected" : ""}>사용 가능</option><option value="MAINTENANCE" ${r.status === "MAINTENANCE" ? "selected" : ""}>점검 중</option></select></td>
       <td class="num"><button class="btn-line" data-saveroom="${r.room_id}">저장</button></td></tr>`).join("");
   $("#eqAdmin").innerHTML = `<tr><th>장비</th><th class="num">보유</th><th class="num">시간당</th><th>상태</th><th></th></tr>` +
-    equipment.map((e) => `<tr><td><b>${esc(e.name)}</b><span class="sub">${esc(e.description || "")}</span></td><td class="num"><input type="number" min="0" value="${e.total_qty ?? ""}" placeholder="제한 없음" data-qty="${e.equipment_id}" style="width:92px"></td>
-      <td class="num">${e.hourly_fee ? won(e.hourly_fee) : "무료"}</td>
+    equipment.map((e) => `<tr><td><b>${esc(e.name)}</b><input class="sub-input" value="${esc(e.description || "")}" placeholder="설명" data-eqdesc="${e.equipment_id}"></td><td class="num"><input type="number" min="0" value="${e.total_qty ?? ""}" placeholder="제한 없음" data-qty="${e.equipment_id}" style="width:92px"></td>
+      <td class="num"><input type="number" min="0" step="500" value="${e.hourly_fee}" title="0이면 무료" data-fee="${e.equipment_id}" style="width:90px"></td>
       <td><select data-eqst="${e.equipment_id}"><option value="ACTIVE" ${e.status === "ACTIVE" ? "selected" : ""}>대여 가능</option><option value="INACTIVE" ${e.status === "INACTIVE" ? "selected" : ""}>사용 중지</option></select></td>
       <td class="num"><button class="btn-line" data-saveeq="${e.equipment_id}">저장</button></td></tr>`).join("");
   $$("[data-saveroom]").forEach((b) => b.onclick = guard(async () => {
     const r = rooms.find((x) => x.room_id === Number(b.dataset.saveroom));
-    await api("/api/admin/rooms", { method: "POST", body: { roomId: r.room_id, name: r.name, capacity: r.capacity, hourlyRate: r.hourly_rate,
+    await api("/api/admin/rooms", { method: "POST", body: { roomId: r.room_id, name: r.name, capacity: Number($(`[data-cap="${r.room_id}"]`).value), hourlyRate: Number($(`[data-rate="${r.room_id}"]`).value),
       status: $(`[data-room="${r.room_id}"]`).value, description: r.description } });
-    toast(`${r.name}을 저장했어요.`); loadManage();
+    toast(`${r.name} 저장 완료`); loadManage();
   }));
   $$("[data-saveeq]").forEach((b) => b.onclick = guard(async () => {
     const e = equipment.find((x) => x.equipment_id === Number(b.dataset.saveeq));
     await api("/api/admin/equipment", { method: "POST", body: { equipmentId: e.equipment_id, name: e.name, category: e.category,
       totalQty: $(`[data-qty="${e.equipment_id}"]`).value === "" ? null : Number($(`[data-qty="${e.equipment_id}"]`).value),
-      hourlyFee: e.hourly_fee, status: $(`[data-eqst="${e.equipment_id}"]`).value, description: e.description } });
-    toast(`${e.name}을 저장했어요.`); loadManage();
+      hourlyFee: Number($(`[data-fee="${e.equipment_id}"]`).value), status: $(`[data-eqst="${e.equipment_id}"]`).value,
+      description: $(`[data-eqdesc="${e.equipment_id}"]`).value.trim() || null } });
+    toast(`${e.name} 저장 완료`); loadManage();
   }));
 }
+$("#btnAddEq").onclick = guard(async () => {
+  const q = $("#neQty").value;
+  const id = await api("/api/admin/equipment", { method: "POST", body: { name: $("#neName").value.trim(), category: $("#neCat").value,
+    totalQty: q === "" ? null : Number(q), hourlyFee: Number($("#neFee").value || 0), status: "ACTIVE",
+    description: $("#neDesc").value.trim() || null } });
+  toast(`장비를 추가했어요 (ID ${id}).`); loadManage();
+});
 $("#btnAddRoom").onclick = guard(async () => {
   const id = await api("/api/admin/rooms", { method: "POST", body: { name: $("#nrName").value, capacity: Number($("#nrCap").value),
     hourlyRate: Number($("#nrRate").value), status: "AVAILABLE" } });

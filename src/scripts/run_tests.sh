@@ -55,12 +55,20 @@ F=$(val "SELECT count(*) FROM reservation WHERE user_id=9 AND status='RESERVED' 
 grep -q "성공 1건 / 실패 1건" /tmp/t4.txt && [ "$F" = "3" ] && ok "1건만 성공, user 9 미래 예약 $F건 (3건 초과 없음)" || ng "F=$F"
 
 # ---------------------------------------------------------------
-hdr "TEST-05 장비 가용 수량 초과 요청 (키보드 추가 2대, 보유 1대) → 예약까지 롤백"
+hdr "TEST-05 장비 가용 수량: 초과 요청은 예약까지 롤백, 연이은 대여는 최대 동시 사용량으로 계산"
 D=$(day 23)
 B=$(cnt_all)
 $J reserve --user 8 --room 2 --from "$D 19:00" --to "$D 21:00" --people 3 --gear 3:2 | tee /tmp/t5.txt
 A=$(cnt_all)
-grep -q "가용 수량" /tmp/t5.txt && [ "$B" = "$A" ] && ok "InsufficientEquipment, 행 수 변화 없음 (예약/장비/이력/결제 = $A)" || ng "B=$B A=$A"
+# 가용 수량은 30분 칸별 최대 동시 사용량으로 계산: 기타앰프 추가(보유 2대)를 13~14시, 14~15시에 1대씩 빌려도 13~15시에는 1대가 남는다
+D=$(day 30)
+$J reserve --user 30 --room 1 --from "$D 13:00" --to "$D 14:00" --people 2 --gear 2:1 | tail -1
+$J reserve --user 31 --room 2 --from "$D 14:00" --to "$D 15:00" --people 2 --gear 2:1 | tail -1
+AV=$($J search --from "$D 13:00" --to "$D 15:00" --people 2 | awk '/기타앰프 추가/ {print $4; exit}'); echo "13~15시 기타앰프 추가 가용: $AV"
+O3=$($J reserve --user 32 --room 3 --from "$D 13:00" --to "$D 15:00" --people 2 --gear 2:1); echo "$O3"
+O4=$($J reserve --user 33 --room 4 --from "$D 13:30" --to "$D 14:30" --people 2 --gear 2:1); echo "$O4"
+grep -q "가용 수량" /tmp/t5.txt && [ "$B" = "$A" ] && [[ "$AV" == "1" && "$O3" == *예약번호* && "$O4" == *"가용 수량 0"* ]] \
+  && ok "초과 요청은 InsufficientEquipment로 롤백(행 수 변화 없음), 연이은 대여는 최대 동시 사용량 기준이라 13~15시 1대 대여 성공, 실제로 겹치는 13:30~14:30 추가 대여는 거부" || ng "B=$B A=$A AV=$AV"
 
 # ---------------------------------------------------------------
 hdr "TEST-06 규칙 위반 시간 입력 (CHECK 제약)"
@@ -87,17 +95,22 @@ O=$($J reserve --user 8 --room 2 --from "$D 13:00" --to "$D 15:00" --people 3); 
 hdr "TEST-08 예약 취소 규칙 (본인만, 중복 취소 불가, 시작 3시간 이내 불가, 24시간 전 취소는 전액 환불)"
 D=$(day 25)
 RID=$($J reserve --user 10 --room 1 --from "$D 10:00" --to "$D 12:00" --people 2 | grep -o '예약번호 [0-9]*' | grep -o '[0-9]*')
+echo "예약번호: ${RID:-없음}"
 C1=$($J cancel --user 11 --id $RID); echo "타인 취소: $C1"
 C2=$($J cancel --user 10 --id $RID); echo "본인 취소: $C2"
 C3=$($J cancel --user 10 --id $RID); echo "재취소: $C3"
 HN=$(val "SELECT count(*) FROM reservation_history WHERE reservation_id=$RID AND to_status='CANCELLED'")
 [ $RELAX = 1 ] && $J relax-hours
-NS=$(date -d "+60 minutes" +"%F %H"); MIN=$(date -d "+60 minutes" +%M)
-if [ "$MIN" -lt 30 ]; then ST="$NS:30"; else ST="$(date -d "+90 minutes" +"%F %H"):00"; fi
-ET=$(date -d "$ST +2 hours" +"%F %H:%M")
-SOON=$($J reserve --user 12 --room 5 --from "$ST" --to "$ET" --people 2 | grep -o '예약번호 [0-9]*' | grep -o '[0-9]*')
-C4=$($J cancel --user 12 --id $SOON); echo "시작 3시간 이내($ST) 취소: $C4"
-[[ "$C1" == *실패* && "$C2" == *"(100%)"* && "$C3" == *실패* && "$C4" == *실패* && "$HN" == "1" ]] && ok "본인 첫 취소만 반영(이력 1행, 전액 환불), 타인·재취소·3시간 이내 취소 거부" || ng "HN=$HN"
+T=$(( ( $(date +%s) + 3600 + 1799 ) / 1800 * 1800 ))     # 지금부터 1시간 뒤, 30분 단위로 올림 → 시작까지 1~1.5시간
+ST=$(date -d @$T +"%F %H:%M"); ET=$(date -d @$((T + 7200)) +"%F %H:%M"); SH=$(date -d @$T +%H)
+if [ "$SH" -lt 9 ] || [ "$SH" -ge 22 ]; then $J relax-hours; fi
+RS=$($J search --from "$ST" --to "$ET" --people 2 | awk 'NR>2 && NF==0 {exit} NR>2 {print $1}' | head -1)
+SOON=$($J reserve --user 34 --room $RS --from "$ST" --to "$ET" --people 2 | grep -o '예약번호 [0-9]*' | grep -o '[0-9]*')
+echo "곧 시작하는 예약: ${SOON:-생성 실패} ($ST ~ $ET)"
+C4=$($J cancel --user 34 --id ${SOON:-0}); echo "시작 3시간 이내 취소: $C4"
+S4=$(val "SELECT r.status || '/' || p.refund_amount FROM reservation r JOIN payment p USING (reservation_id) WHERE reservation_id = ${SOON:-0}")
+[[ -n "$RID" && -n "$SOON" && "$C1" == *실패* && "$C2" == *"(100%)"* && "$C3" == *실패* && "$C4" == *실패* && "$S4" == "RESERVED/0" && "$HN" == "1" ]] \
+  && ok "본인 첫 취소만 반영(이력 1행, 전액 환불), 타인·재취소 거부, 1시간 뒤 시작 예약은 취소 거부되고 RESERVED·환불 0 유지" || ng "RID=$RID SOON=$SOON S4=$S4 HN=$HN"
 
 # ---------------------------------------------------------------
 hdr "TEST-09 같은 예약을 동시에 두 번 취소 (취소 버튼 두 번 클릭)"
@@ -242,4 +255,8 @@ echo "행 수 (room/reservation/reservation_equipment): 전 $B → 후 $A"
 [[ "$O1" == *"23505 room_name_key"* && "$O2" == *"23505"*"reservation_equipment_pkey"* && "$O3" == *"23503"*"reservation_user_id_fkey"* && "$O4" == *"23503"* && "$B" == "$A" ]] \
   && ok "합주실 이름 중복·예약 장비 PK 중복은 23505, 없는 이용자·장비 참조는 23503으로 거부, 행 수 변화 없음" || ng "B=$B A=$A"
 
+hdr "정리: DB 초기화 (테스트 중 해제한 운영시간 제약과 초기 데이터를 원래대로)"
+$J db-init > /dev/null && echo "db-init 완료"
+
 hdr "결과: PASS $PASS / FAIL $FAIL"
+[ "$FAIL" -eq 0 ]       # 실패한 테스트가 있으면 종료 코드 1

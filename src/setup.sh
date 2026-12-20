@@ -13,6 +13,10 @@ if command -v node >/dev/null 2>&1 && [ "$(node -p 'process.versions.node.split(
   NODE_BIN="$(command -v node)"
 else
   if [ ! -x runtime/node ]; then
+    if [ ! -f node-runtime.tar.gz ]; then
+      echo "[setup] Node.js 18 이상이 필요합니다. 설치한 뒤 npm ci && npm run build 를 하고 다시 실행하세요." >&2
+      exit 1
+    fi
     echo "[setup] 서버에 Node.js가 없어 동봉된 Node.js를 풉니다..."
     mkdir -p runtime && tar -xzf node-runtime.tar.gz -C runtime
   fi
@@ -20,6 +24,10 @@ else
 fi
 export PATH="$(dirname "$NODE_BIN"):$PATH"
 echo "[setup] Node.js $(node -v) ($NODE_BIN)"
+if [ ! -f dist/server.js ]; then
+  echo "[setup] 빌드 결과(dist/)가 없습니다. 먼저 npm ci && npm run build 를 실행하세요." >&2
+  exit 1
+fi
 
 # 2) .env (DB 접속 정보) - 비밀번호는 화면에 표시하지 않고 입력받아 이 파일에만 저장
 if [ ! -f .env ]; then

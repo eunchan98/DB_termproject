@@ -58,7 +58,7 @@ export async function saveEquipment(adminId: number, eq: {
   await requireRole(adminId, "ADMIN");
   const qty = eq.totalQty === null || eq.totalQty === undefined || (eq.totalQty as any) === "" ? null : Number(eq.totalQty);
   if (eq.equipmentId) {
-    const r = await withTransaction((c) => c.query(Q.QRY_22, [eq.equipmentId, qty, eq.hourlyFee, eq.status]));
+    const r = await withTransaction((c) => c.query(Q.QRY_22, [eq.equipmentId, qty, eq.hourlyFee, eq.status, eq.description ?? null]));
     if (r.rowCount === 0) throw new AppError("NotFound", "존재하지 않는 장비입니다", 404);
     return eq.equipmentId;
   }

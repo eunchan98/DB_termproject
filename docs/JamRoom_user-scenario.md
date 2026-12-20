@@ -73,7 +73,7 @@ JamRoom은 밴드나 개인 연주자가 합주실을 30분 단위 시간 구간
    - `app_user` 행을 잠그고 미래 예약 수를 확인한다(QRY-01, QRY-02).
    - `room` 행을 공유 잠금으로 읽어 상태·수용 인원·요금을 확인한다(QRY-03).
    - `reservation`에 예약을 추가한다(QRY-04). 이때 EXCLUDE 제약이 시간 겹침을 검사한다.
-   - `equipment` 행을 ID 순서로 잠그고(QRY-05), 보유 수량이 정해진 장비는 그 시간대 사용량을 계산해(QRY-06) 가용 수량 안인지 확인한 뒤 `reservation_equipment`에 저장한다(QRY-07). 저장할 때 트리거 `trg_equipment_limit`가 방별 최대 수량을 검사한다. 마이크처럼 보유 수량이 비어 있는 장비는 수량 검사 없이 저장한다.
+   - `equipment` 행을 ID 순서로 잠그고(QRY-05), 보유 수량이 정해진 장비는 요청 시간의 최대 동시 사용량(30분 칸마다 대여 합계를 구해 그중 최대값)을 계산해(QRY-06) 가용 수량 안인지 확인한 뒤 `reservation_equipment`에 저장한다(QRY-07). 저장할 때 트리거 `trg_equipment_limit`가 방별 최대 수량을 검사한다. 마이크처럼 보유 수량이 비어 있는 장비는 수량 검사 없이 저장한다.
    - `reservation_history`에 생성 이력을 남긴다(QRY-08).
    - 방금 저장한 예약·장비 단가로 금액을 계산해 `payment`에 결제 1건을 저장한다(QRY-13, 모의 결제). 예약당 결제 1건은 UNIQUE 제약이 보장한다.
 5. 모두 성공하면 COMMIT하고 예약 번호와 결제 금액을 보여준다. 어느 단계든 실패하면 결제도 함께 ROLLBACK된다.
@@ -173,7 +173,7 @@ $ ./jamroom race room --room 3 --from "2026-12-29 19:00" --to "2026-12-29 21:00"
 2. 두 트랜잭션이 `SELECT … FROM equipment WHERE equipment_id = ANY($1) ORDER BY equipment_id FOR UPDATE`(QRY-05)를 실행한다. 먼저 잠근 A만 진행하고 B는 대기한다.
 3. A가 사용량 0을 확인하고(QRY-06) 대여 내역을 저장한 뒤(QRY-07) COMMIT한다.
 4. 잠금을 얻은 B가 사용량을 다시 계산한다. READ COMMITTED라 새 문장은 A가 커밋한 1대를 보므로 가용 수량이 0이 되고, 프로그램이 `InsufficientEquipment` 오류로 ROLLBACK한다.
-5. 여러 장비를 함께 빌릴 때도 항상 equipment_id 오름차순으로 잠가서 교착 상태를 예방한다. 그래도 `40P01`(deadlock)이 발생하면 트랜잭션 전체를 최대 3회 재시도한다.
+5. 여러 장비를 함께 빌릴 때도 항상 equipment_id 오름차순으로 잠가서 교착 상태를 예방한다. 그래도 `40P01`(deadlock)이 발생하면 트랜잭션 전체를 다시 실행한다(처음 실행 포함 최대 3번, 재시도 2회).
 
 **실행 예시**
 
@@ -334,7 +334,7 @@ $ ./jamroom race cancel --user 13 --id 4017
 2. 입실 확인은 `UPDATE … SET status = 'CHECKED_IN' WHERE reservation_id = $1 AND status = 'RESERVED' AND 시작 30분 전 ~ 종료 전` 조건부 갱신이다(QRY-12). 같은 예약을 두 번 확인하면 두 번째는 0행이라 거부된다.
 3. 이용 종료 일괄 마감은 데이터 변경 CTE 한 문장이다(QRY-15). 종료 시각이 지난 RESERVED·CHECKED_IN 예약을 잠그고 COMPLETED로 바꾸면서, 바뀌기 전 상태에 따라 이력 사유를 "이용 시간 종료" 또는 "이용 시간 종료 (미입실)"로 남긴다. 선결제라 미입실이어도 환불하지 않는다. 입실 확인은 종료 전에만, 마감은 종료 후에만 대상이 되므로 두 작업이 같은 예약을 두고 경합하지 않는다.
 4. 합주실·장비 목록을 보고(QRY-29, QRY-30) D룸 상태를 MAINTENANCE로 바꾼다(QRY-20). 진행 중인 예약 트랜잭션이 D룸에 FOR SHARE 잠금을 잡고 있으면 그 트랜잭션이 끝난 뒤 반영된다. 이후 D룸은 검색과 예약에서 제외된다.
-5. 키보드 추가의 보유 수량을 1에서 2로 바꾼다(QRY-22). 고장으로 빌려줄 수 없을 때는 반대로 수량을 줄이거나 사용 중지로 바꾼다.
+5. 합주실의 수용 인원·요금을 고치고(QRY-20), 새 장비를 등록하고(QRY-21), 키보드 추가의 보유 수량을 1에서 2로 바꾸거나 대여료·설명을 고친다(QRY-22). 고장으로 빌려줄 수 없을 때는 반대로 수량을 줄이거나 사용 중지로 바꾼다. 모두 웹 관리 화면과 CLI에서 할 수 있다.
 6. 예약을 기간·합주실·상태·이용자 이름으로 검색하고 정렬·페이지를 넘긴다(QRY-17). 날짜별 합주실 예약 현황표(QRY-18)와 예약 처리 이력(QRY-27)도 본다.
 7. 통계를 조회한다: 합주실·요일별 이용률(QRY-23), 시간대별 예약·취소 건수(QRY-24), 장비별 대여 횟수(QRY-25), 월별 매출(결제 − 환불)·환불액·취소율·미입실률(QRY-26).
 
@@ -534,7 +534,7 @@ reservation_history — 예약 상태 변경 이력
 - 2NF: 복합키 테이블에서 quantity·unit_fee는 (예약, 장비) 쌍 전체에, max_qty는 (방, 장비) 쌍 전체에 종속한다. 키의 일부에만 종속하는 컬럼이 없다. 장비 이름이나 방 이름은 각자 테이블에만 있다.
 - 3NF: 키가 아닌 컬럼이 다른 키가 아닌 컬럼을 결정하는 경우(이행 종속)가 없다. 예를 들어 예약에 합주실 이름·수용 인원을 넣지 않았다. 그 값들은 room_id → room을 거쳐서만 얻는다.
 - 결제 정보는 예약과 1:1이지만 예약 테이블에 넣지 않고 `payment`로 분리했다. 결제하지 않은 예약(시연용 직접 입력 등)과 환불 정보가 예약 상태와 다른 생명주기를 갖고, 결제 관련 제약(환불액 ≤ 결제액)을 한 테이블에 모을 수 있다.
-- 계산할 수 있는 값은 저장하지 않는다. 장비 가용 수량은 시간대마다 `total_qty − 사용량`으로(QRY-06, QRY-10) 계산한다. 시간대마다 값이 달라 컬럼 하나로 둘 수 없고, 저장하면 갱신을 빠뜨렸을 때 서로 어긋난다.
+- 계산할 수 있는 값은 저장하지 않는다. 장비 가용 수량은 시간대마다 `total_qty − 최대 동시 사용량`으로(QRY-06, QRY-10) 계산한다. 앞뒤로 이어지는 대여(13~14시, 14~15시)는 동시에 쓰지 않으므로 합치지 않는다. 시간대마다 값이 달라 컬럼 하나로 둘 수 없고, 저장하면 갱신을 빠뜨렸을 때 서로 어긋난다.
 
 비정규화로 보일 수 있는 부분: 이유와 위험
 
@@ -556,7 +556,7 @@ NULL 처리
 
 ### 4.3 트랜잭션·동시성 처리
 
-기본 격리 수준은 READ COMMITTED다. 모든 트랜잭션은 `withTransaction` 헬퍼로 실행하고, 오류가 나면 ROLLBACK한다. `40P01`(deadlock)과 `40001`(serialization failure)은 트랜잭션 전체를 최대 3회 재시도한다.
+기본 격리 수준은 READ COMMITTED다. 모든 트랜잭션은 `withTransaction` 헬퍼로 실행하고, 오류가 나면 ROLLBACK한다. `40P01`(deadlock)과 `40001`(serialization failure)이 나면 트랜잭션 전체를 다시 실행한다(처음 실행 포함 최대 3번, 재시도 2회).
 
 | 작업 | 트랜잭션 범위 (포함되는 질의 ID) | 격리 수준 · 잠금 방식 | 사용 이유 |
 |---|---|---|---|
@@ -594,14 +594,14 @@ NULL 처리
   - 서버 안에서 실행하는 프로그램(웹 서버, CLI, 서버의 psql): 127.0.0.1:5433
   - 서버 밖(내 PC의 DBeaver·psql)에서 확인할 때: 203.252.136.17:15433
 - 웹 포트: 60037 (60000 ~ 60999 중 사용 중이 아닌 번호를 setup.sh가 자동 선택)
-- Node.js: 서버에 18 이상이 있으면 그것을 쓰고, 없으면 배포 파일에 함께 들어 있는 Node.js 실행 파일을 쓴다.
+- Node.js: 18 이상이 필요하다. 라이브러리는 `src/package-lock.json`에 고정된 버전(TypeScript 5.9, Express 4.22, pg 8.23)을 `npm ci`로 설치한다.
 - 접속 정보: `.env`의 `DATABASE_URL=postgres://<아이디>:<DB비밀번호>@127.0.0.1:5433/<아이디>` (setup.sh가 비밀번호를 입력받아 URL 인코딩해서 만들고, 저장소·제출 파일에는 `.env.example`만 포함)
-- 처음 설치 (스키마 생성 + 초기 데이터 입력 + 웹 실행): `bash setup.sh`
-- 스키마 생성 + 초기 데이터만 다시: `./jamroom db-init` (= `db/schema.sql` → `db/seed.sql` 실행. psql이 있으면 `psql -h 127.0.0.1 -p 5433 -d <아이디> -f db/schema.sql`, `-f db/seed.sql`과 같다)
+- 처음 설치: `src/`에서 `npm ci && npm run build`로 빌드한 뒤 `bash setup.sh` (스키마 생성 + 초기 데이터 입력 + 웹 실행)
+- 스키마 생성 + 초기 데이터만 다시: `./jamroom db-init` (= `db/schema.sql` → `db/seed.sql` 실행. psql이 있으면 `psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5433 -d "$(whoami)" -f db/schema.sql`, `-f db/seed.sql`과 같다)
 - 웹 실행·중지: `bash setup.sh start`, `bash setup.sh stop` → 브라우저 `http://203.252.136.17:60037` (외부 접속이 막혀 있으면 `ssh -p 22222 -L 60037:localhost:60037 <아이디>@203.252.136.17` 후 `http://localhost:60037`)
 - 로그인 쿠키 서명 키: setup.sh가 `.env`에 `SESSION_SECRET`(무작위 64자리)을 자동으로 추가한다. 시연 계정은 2장 표 참고
-- 테스트 18개 자동 실행: `bash scripts/run_tests.sh` (시작할 때 DB를 초기화한다)
-- 소스 수정 후 다시 빌드: `npm install && npm run build`
+- 테스트 18개 자동 실행: `bash scripts/run_tests.sh` (시작과 끝에 DB를 초기화하고, 실패가 있으면 종료 코드 1)
+- 소스 수정 후 다시 빌드: `npm run build`
 
 ## 5. 역할 분담
 
@@ -683,7 +683,7 @@ sequenceDiagram
         D-->>W: reservation_id
     end
     W->>D: QRY-05 SELECT … FROM equipment … ORDER BY id FOR UPDATE
-    W->>D: QRY-06 시간대 장비 사용량 SUM
+    W->>D: QRY-06 시간대 장비 최대 동시 사용량
     alt 가용 수량 부족
         W->>D: ROLLBACK (예약 행도 취소)
         W-->>U: 장비 수량 부족

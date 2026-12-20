@@ -27,13 +27,21 @@ WHERE equipment_id = ANY($1::int[])
 ORDER BY equipment_id
 FOR UPDATE;`,
   // QRY-06 시간대 장비 사용량 조회
-  QRY_06: `SELECT re.equipment_id, COALESCE(SUM(re.quantity), 0) AS used_qty
-FROM reservation_equipment re
-JOIN reservation r ON r.reservation_id = re.reservation_id
-WHERE re.equipment_id = ANY($1::int[])
-  AND r.status IN ('RESERVED', 'CHECKED_IN')
-  AND r.period && tstzrange($2::timestamptz, $3::timestamptz, '[)')
-GROUP BY re.equipment_id;`,
+  QRY_06: `-- 요청 시간을 30분 칸으로 나눠 칸마다 대여 합계를 구하고, 그중 최대값(최대 동시 사용량)을 사용량으로 본다
+WITH slot AS (
+    SELECT tstzrange(t, t + INTERVAL '30 minutes', '[)') AS s
+    FROM generate_series($2::timestamptz, $3::timestamptz - INTERVAL '30 minutes', INTERVAL '30 minutes') AS t
+), per_slot AS (
+    SELECT re.equipment_id, slot.s, SUM(re.quantity) AS qty
+    FROM slot
+    JOIN reservation r ON r.period && slot.s AND r.status IN ('RESERVED', 'CHECKED_IN')
+    JOIN reservation_equipment re ON re.reservation_id = r.reservation_id
+    WHERE re.equipment_id = ANY($1::int[])
+    GROUP BY re.equipment_id, slot.s
+)
+SELECT equipment_id, MAX(qty) AS used_qty
+FROM per_slot
+GROUP BY equipment_id;`,
   // QRY-07 장비 대여 저장
   QRY_07: `INSERT INTO reservation_equipment (reservation_id, equipment_id, quantity, unit_fee)
 VALUES ($1, $2, $3, $4);`,
@@ -52,15 +60,23 @@ WHERE rm.status = 'AVAILABLE'
         AND r.period && tstzrange($1::timestamptz, $2::timestamptz, '[)'))
 ORDER BY rm.hourly_rate, rm.room_id;`,
   // QRY-10 시간대 장비 가용 수량 조회
-  QRY_10: `SELECT e.equipment_id, e.name, e.description, e.hourly_fee, e.total_qty,
-       e.total_qty - COALESCE(SUM(re.quantity) FILTER (
-           WHERE r.status IN ('RESERVED', 'CHECKED_IN')
-             AND r.period && tstzrange($1::timestamptz, $2::timestamptz, '[)')), 0) AS available_qty   -- total_qty가 NULL이면 NULL(제한 없음)
+  QRY_10: `WITH slot AS (
+    SELECT tstzrange(t, t + INTERVAL '30 minutes', '[)') AS s
+    FROM generate_series($1::timestamptz, $2::timestamptz - INTERVAL '30 minutes', INTERVAL '30 minutes') AS t
+), used AS (                               -- 장비별 최대 동시 사용량 (30분 칸 기준)
+    SELECT equipment_id, MAX(qty) AS used_qty
+    FROM (SELECT re.equipment_id, slot.s, SUM(re.quantity) AS qty
+          FROM slot
+          JOIN reservation r ON r.period && slot.s AND r.status IN ('RESERVED', 'CHECKED_IN')
+          JOIN reservation_equipment re ON re.reservation_id = r.reservation_id
+          GROUP BY re.equipment_id, slot.s) per_slot
+    GROUP BY equipment_id
+)
+SELECT e.equipment_id, e.name, e.description, e.hourly_fee, e.total_qty,
+       e.total_qty - COALESCE(u.used_qty, 0) AS available_qty   -- total_qty가 NULL이면 NULL(제한 없음)
 FROM equipment e
-LEFT JOIN reservation_equipment re ON re.equipment_id = e.equipment_id
-LEFT JOIN reservation r ON r.reservation_id = re.reservation_id
+LEFT JOIN used u ON u.equipment_id = e.equipment_id
 WHERE e.status = 'ACTIVE'
-GROUP BY e.equipment_id
 ORDER BY e.equipment_id;`,
   // QRY-11 예약 취소 (조건부 갱신)
   QRY_11: `UPDATE reservation
@@ -170,9 +186,9 @@ WHERE room_id = $1;`,
   QRY_21: `INSERT INTO equipment (name, category, description, total_qty, hourly_fee)
 VALUES ($1, $2, $3, $4, $5)
 RETURNING equipment_id;`,
-  // QRY-22 장비 보유 수량·요금·상태 수정
+  // QRY-22 장비 보유 수량·요금·상태·설명 수정
   QRY_22: `UPDATE equipment
-SET total_qty = $2, hourly_fee = $3, status = $4
+SET total_qty = $2, hourly_fee = $3, status = $4, description = $5
 WHERE equipment_id = $1;   -- total_qty NULL = 제한 없음`,
   // QRY-23 합주실·요일별 이용률 통계
   QRY_23: `WITH used AS (

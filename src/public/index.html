@@ -192,9 +192,9 @@
 
     <!-- 합주실·장비 (관리자) -->
     <section id="manage" class="tab">
-      <div class="grid-main even">
+      <div class="grid-main stack">
         <div class="panel">
-          <div class="panel-head"><h3>합주실</h3><span class="muted">점검으로 바꾸면 검색과 예약에서 빠져요</span></div>
+          <div class="panel-head"><h3>합주실</h3><span class="muted">수용 인원·요금·상태를 바꾸고 저장하세요. 점검 중이면 검색과 예약에서 빠져요</span></div>
           <table id="roomAdmin"></table>
           <div class="add-row">
             <input id="nrName" placeholder="새 합주실 이름 (예: F룸)">
@@ -204,8 +204,16 @@
           </div>
         </div>
         <div class="panel">
-          <div class="panel-head"><h3>장비</h3><span class="muted">보유 수량을 바꾸고 저장하세요</span></div>
+          <div class="panel-head"><h3>장비</h3><span class="muted">보유 수량·대여료·설명·상태를 바꾸고 저장하세요</span></div>
           <table id="eqAdmin"></table>
+          <div class="add-row">
+            <input id="neName" placeholder="새 장비 이름 (예: 카혼)">
+            <select id="neCat"><option value="MIC">마이크</option><option value="AMP">앰프</option><option value="KEYBOARD">키보드</option><option value="GUITAR">기타</option><option value="BASS">베이스</option></select>
+            <input id="neQty" type="number" min="0" placeholder="보유 수량 (비우면 무제한)">
+            <input id="neFee" type="number" min="0" placeholder="시간당 대여료">
+            <input id="neDesc" placeholder="설명">
+            <button class="btn-garnet small" id="btnAddEq">장비 추가</button>
+          </div>
         </div>
       </div>
     </section>

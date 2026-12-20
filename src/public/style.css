@@ -178,6 +178,8 @@ td .sub { display: block; color: var(--muted); font-size: 12px; }
 .grid-main { display: grid; grid-template-columns: 1.5fr 1fr; gap: 14px; }
 .grid-main > .panel { margin-bottom: 14px; }
 .grid-main.even { grid-template-columns: 1fr 1fr; }
+.grid-main.stack { grid-template-columns: 1fr; }
+#roomAdmin td:first-child, #eqAdmin td:first-child { width: 40%; }
 .btn-line, td.num, th.num { white-space: nowrap; }
 .cols { display: flex; align-items: flex-end; gap: 8px; height: 210px; padding-top: 18px; }
 .cols.short { height: 150px; }
@@ -208,6 +210,8 @@ td .sub { display: block; color: var(--muted); font-size: 12px; }
 .search input { border: 0; padding: 9px 0; flex: 1; background: none; }
 .add-row { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .add-row input { flex: 1; min-width: 100px; }
+.add-row select { flex: 0 0 auto; }
+td .sub-input { display: block; width: 100%; margin-top: 4px; font-size: 12px; color: var(--muted); }
 td select, td input { padding: 5px 8px; font-size: 13px; }
 
 /* ---------- 현황표 ---------- */
