@@ -1,0 +1,717 @@
+% !TEX program = xelatex
+% =====================================================================
+%  데이터베이스체제 텀프로젝트 최종 보고서 - JamRoom
+%  XeLaTeX로 컴파일한다. 그림 파일은 이 파일과 같은 docs/ 폴더에 있다.
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{iftex}
+\ifXeTeX\else
+  \errmessage{Compile this file with XeLaTeX. On Overleaf, set the compiler of the project to XeLaTeX}
+  \csname @@end\endcsname
+\fi
+
+\usepackage[hangul]{kotex}         % 한글 (목차, 그림, 표 이름도 한글로 나옵니다)
+% 한글 글꼴: Noto CJK 글꼴이 있으면 쓰고, 없으면 kotex 기본 글꼴(은글꼴)을 씁니다.
+\IfFontExistsTF{Noto Serif CJK KR}{%
+  \setmainhangulfont{Noto Serif CJK KR}
+  \setsanshangulfont{Noto Sans CJK KR}
+  \setmonohangulfont{Noto Sans CJK KR}
+}{}
+
+\usepackage[margin=25mm]{geometry}
+\usepackage{graphicx}              % 그림
+\usepackage{booktabs}              % 표의 가로줄
+\usepackage{tabularx}              % 폭을 맞추는 표
+\usepackage{xcolor}
+\usepackage{fvextra}               % SQL 코드 (한글이 섞여도 순서가 바뀌지 않습니다)
+\usepackage[hidelinks]{hyperref}   % 목차와 링크
+
+% SQL 코드 블록 모양: \begin{Verbatim} ... \end{Verbatim}
+\fvset{frame=single, framesep=2mm, fontsize=\small, breaklines=true}
+
+\setcounter{tocdepth}{1}           % 목차에는 장 제목만 보입니다
+
+% 그림 자리 표시
+\newcommand{\figbox}[1]{\fbox{\parbox[c][4.5cm][c]{0.9\linewidth}{\centering\small #1}}}
+% 안내 문장 (다 쓰고 나면 남지 않게 지웁니다)
+\newcommand{\guide}[1]{\textcolor{gray}{(#1)}}
+
+% 표 안의 줄바꿈 칸
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}{>{\raggedright\arraybackslash}p{4.3cm}}
+\emergencystretch=3em
+
+\title{데이터베이스체제 텀프로젝트 최종 보고서\\[6pt]\large JamRoom: 합주실 시간 예약 및 장비 대여 관리 시스템}
+\author{JamRoom (1인 팀) \quad 김은찬 (2022112037)}
+\date{2026년 12월}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\clearpage
+
+% =====================================================================
+\section{개요}
+
+\subsection{주제와 목적}
+JamRoom은 합주실의 시간 예약과 장비 대여를 함께 관리하는 웹 시스템이다. 합주실 예약은 여러 사람이 같은 방이나 하나 남은 장비를 동시에 잡으려는 일이 잦다. 이때 같은 시간에 예약이 두 건 들어가거나, 장비가 보유 수량보다 많이 나가거나, 예약만 저장되고 장비·결제가 빠지거나, 취소가 두 번 처리돼 환불이 두 번 나가는 문제가 생길 수 있다.
+이 프로젝트의 목적은 이런 문제를 응용 프로그램 코드가 아니라 PostgreSQL의 제약조건과 트랜잭션으로 막는 것이다. 사용자는 예약·결제·취소를 하는 이용자와, 입실 확인·이용 종료 마감·합주실과 장비 관리·통계 조회를 하는 관리자 두 종류다.
+
+\subsection{주요 기능}
+\begin{itemize}
+  \item 예약 가능 합주실 검색: 날짜·시간·인원으로 빈 합주실과 시간대별 장비 남은 수량을 보여 준다.
+  \item 예약·장비 대여·결제: 합주실과 장비를 함께 예약하고 바로 결제한다(모의 결제). 예약, 장비 대여, 이력, 결제를 하나의 트랜잭션으로 저장한다.
+  \item 취소와 환불: 시작 3시간 전까지 취소할 수 있고, 24시간 전이면 100\%, 3--24시간 전이면 50\%를 환불한다. 관리자 취소는 항상 100\%다.
+  \item 입실 확인과 이용 종료 마감: 관리자가 입실을 확인하고, 이용 시간이 끝난 예약을 한 번에 이용 완료로 마감한다. 입실하지 않은 예약은 이력에 미입실로 남긴다.
+  \item 조회·관리·통계: 내 예약, 관리자 복합 조건 검색, 날짜별 예약 현황표, 예약 이력, 합주실·장비 관리, 월별 매출·환불·취소율·미입실률 통계.
+  \item 로그인과 역할별 접근 제어: 이메일·비밀번호 로그인, 서명 쿠키, 관리자 기능은 요청마다 역할을 다시 확인한다.
+\end{itemize}
+
+\subsection{실행 환경}
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+항목 & 내용 \\
+\midrule
+DBMS & PostgreSQL 16 (btree\_gist 확장 사용) \\
+언어와 버전 & TypeScript 5.7, Node.js 18 이상 (실습 서버 Node.js 18) \\
+프레임워크와 라이브러리 & Express 4.21, node-postgres (pg) 8.13 \\
+화면 & HTML, CSS, JavaScript (프레임워크 없음) \\
+실행 위치 & 실습 서버 203.252.136.17 (DB 127.0.0.1:5433, 웹 포트 60037) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+브라우저는 Express 웹 서버를 거치고, 시연용 CLI(\texttt{./jamroom})는 서비스 계층을 직접 호출한다. 둘 다 같은 서비스 계층을 거쳐 DB에 접근하므로 같은 업무 규칙과 트랜잭션이 적용된다(그림~\ref{fig:arch}).
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{architecture.png}
+  \caption{시스템 구조}
+  \label{fig:arch}
+\end{figure}
+
+% =====================================================================
+\section{요구사항과 사용자 시나리오}
+
+\subsection{요구사항}
+요구사항은 JamRoom\_spec.xlsx의 Requirement 시트에 15개가 있다. 관련 기능은 Feature 시트의 연결을 따른다.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{l Y l}
+\toprule
+ID & 요구사항 & 관련 기능 \\
+\midrule
+REQ-01 & 합주실 시간 예약: 같은 합주실에 시간이 겹치는 활성 예약은 존재할 수 없다(동시 요청에도 1건만 저장). & FEAT-02 \\
+REQ-02 & 장비 대여 수량 제한: 같은 시간대 대여 합계가 보유 수량을 넘을 수 없다. & FEAT-02 \\
+REQ-03 & 예약 처리의 원자성: 예약·장비 대여·이력·결제는 하나의 트랜잭션으로 저장한다. & FEAT-02, 09 \\
+REQ-04 & 예약 시간·입력 규칙: 09--24시, 30분 단위, 1--4시간, 인원 $\le$ 수용 인원, 점검 중 예약 불가. & FEAT-01, 02 \\
+REQ-05 & 이용자 예약 제한: 이용자 1명의 미래 예약은 최대 3건이다. & FEAT-02 \\
+REQ-06 & 예약 취소와 환불: 시작 3시간 전까지 취소, 24시간 전 100\%, 3--24시간 전 50\%, 관리자 100\%. 동시에 여러 번 취소해도 환불은 1번. & FEAT-03 \\
+REQ-07 & 입실 확인·이용 종료 처리: 입실은 1번만, 끝난 예약은 일괄 이용 완료(미입실은 환불 없이 이력에 기록). & FEAT-04 \\
+REQ-08 & 예약 상태 이력: 모든 상태 변경을 처리자·시각·전후 상태·사유와 함께 남긴다. & FEAT-02, 03, 04 \\
+REQ-09 & 합주실·장비 관리: 관리자가 조회·등록·수정하고 점검·사용 중지로 바꾼다. & FEAT-06 \\
+REQ-10 & 검색·조회: 빈 합주실 검색, 내 예약, 복합 조건 검색, 예약 현황표, 이력 조회. & FEAT-01, 05 \\
+REQ-11 & 통계: 이용률, 시간대별 예약·취소, 장비별 대여, 월별 매출·환불·취소율·미입실률. & FEAT-07 \\
+REQ-12 & 보안·접근 제어: 로그인, 해시 저장, 서명 쿠키, 관리자 기능은 요청마다 역할 확인. & FEAT-08, 09 \\
+REQ-13 & 성능·재현성: 인덱스와 EXPLAIN 비교, setup.sh 한 번으로 스키마·데이터 재현. & FEAT-01, 05 \\
+REQ-14 & 합주실별 장비 최대 수량: 방마다 둘 수 있는 장비 수를 DB 트리거가 지킨다. & FEAT-01, 02 \\
+REQ-15 & 데이터 무결성 제약: PK·FK·UNIQUE·NOT NULL·CHECK로 잘못된 데이터를 거부한다. & FEAT-03, 06, 09 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{사용자 시나리오}
+시나리오는 JamRoom\_user-scenario.md에 7개가 있다(SC-01 정상 예약, SC-02 같은 방 동시 예약, SC-03 마지막 장비 동시 대여, SC-04 잘못된 입력과 예약 도중 중단, SC-05 취소와 환불, SC-06 같은 예약 동시 취소, SC-07 관리자 운영). 이 중 SC-02, 03, 04, 06이 예외 상황이다. 대표 시나리오 네 개를 옮긴다.
+
+\paragraph{시나리오 1 (SC-01): 이용자가 합주실과 장비를 함께 예약한다}
+이용자1이 로그인해 2027-01-05 19:00--21:00, 3명으로 빈 합주실을 검색한다. B룸(시간당 22,000원)을 고르고 마이크 2개(무료)를 추가한 뒤 결제 수단을 골라 결제한다. 시스템은 예약, 장비 대여, 상태 이력, 결제를 한 트랜잭션으로 저장하고 예약 번호와 결제 금액 44,000원을 보여 준다. 다시 검색하면 B룸은 그 시간대 목록에서 빠진다.
+
+\paragraph{시나리오 2 (예외 상황, SC-02): 두 이용자가 같은 합주실의 겹치는 시간을 동시에 예약한다}
+이용자 3은 C룸 19:00--21:00, 이용자 4는 C룸 20:00--22:00을 거의 동시에 예약한다. 먼저 INSERT한 쪽이 아직 커밋하지 않은 동안 나중 요청은 EXCLUDE 제약 검사에서 기다린다. 먼저 요청이 커밋하면 나중 요청은 SQLSTATE 23P01(excl\_room\_period)로 거부되고 전체가 ROLLBACK된다. 결과적으로 해당 시간대 활성 예약은 1건이다.
+
+\paragraph{시나리오 3 (예외 상황, SC-04): 잘못된 입력과 예약 도중 중단}
+10:10에 시작하는 예약은 30분 단위 CHECK 제약(23514)으로, 방별 최대 수량을 넘는 장비 대여는 트리거(23514)로, 이미 결제된 예약에 두 번째 결제를 넣는 시도는 UNIQUE(23505)로 거부된다. 예약 행을 INSERT한 뒤 커밋 전에 Ctrl+C로 프로그램을 끊으면 PostgreSQL이 트랜잭션을 자동으로 ROLLBACK해 그 시간대에 아무 행도 남지 않는다.
+
+\paragraph{시나리오 4 (예외 상황, SC-06): 같은 예약을 동시에 두 번 취소한다}
+이용자가 취소 버튼을 두 번 눌러 같은 예약에 취소 요청 두 개가 동시에 들어온다. 취소는 \texttt{status = 'RESERVED'}를 조건으로 하는 UPDATE라서, 먼저 요청이 커밋한 뒤 기다리던 요청은 조건을 다시 평가해 0행이 된다. 0행이면 환불 단계로 가지 않으므로 환불은 한 번(48,000원)만 기록된다.
+
+\subsection{UML 다이어그램}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{usecase.png}
+  \caption{유스케이스 다이어그램}
+  \label{fig:usecase}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.78\linewidth]{sequence_reserve.png}
+  \caption{시퀀스 다이어그램: 예약 + 장비 대여 + 결제 트랜잭션 (SC-01, SC-02, SC-03)}
+  \label{fig:sequence}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.78\linewidth]{sequence_cancel.png}
+  \caption{시퀀스 다이어그램: 같은 예약 동시 취소 (SC-06)}
+  \label{fig:sequence-cancel}
+\end{figure}
+
+% =====================================================================
+\section{데이터베이스 설계}
+
+\subsection{ERD}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{JamRoom_erd.pdf}
+  \caption{ERD (테이블 8개)}
+  \label{fig:erd}
+\end{figure}
+
+예약(reservation)이 중심이다. 이용자 1명과 합주실 1개는 예약 여러 건을 가진다. 예약과 장비는 다대다 관계라 reservation\_equipment로 풀었다. 예약 1건은 결제 0--1건(payment.reservation\_id UNIQUE)과 상태 이력 여러 건을 가진다.
+
+\subsection{테이블 구성}
+
+\begin{table}[htbp]
+\centering\small
+\caption{app\_user 테이블 (이용자)}
+\begin{tabularx}{\linewidth}{l l P Y}
+\toprule
+컬럼 & 타입 & 제약조건 & 설명 \\
+\midrule
+user\_id & SERIAL & PK & 이용자 번호 \\
+name & VARCHAR(50) & NOT NULL & 이름 (가짜 데이터) \\
+email & VARCHAR(100) & NOT NULL, UNIQUE & 로그인 이메일 \\
+phone & VARCHAR(20) & NULL 허용 & 연락처 (선택) \\
+role & VARCHAR(10) & NOT NULL, CHECK (USER, ADMIN) & 역할, 기본값 USER \\
+password\_hash & TEXT & CHECK (NULL 또는 scrypt\$ 형식) & 비밀번호 해시. NULL이면 로그인할 수 없는 통계용 가상 이용자 \\
+created\_at & TIMESTAMPTZ & NOT NULL & 가입 시각 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering\small
+\caption{room 테이블 (합주실)}
+\begin{tabularx}{\linewidth}{l l P Y}
+\toprule
+컬럼 & 타입 & 제약조건 & 설명 \\
+\midrule
+room\_id & SERIAL & PK & 합주실 번호 \\
+name & VARCHAR(30) & NOT NULL, UNIQUE & A룸 \ldots{} E룸 \\
+capacity & INT & NOT NULL, CHECK ($>$ 0) & 수용 인원 \\
+hourly\_rate & INT & NOT NULL, CHECK ($\ge$ 0) & 현재 시간당 요금 \\
+status & VARCHAR(12) & NOT NULL, CHECK (AVAILABLE, MAINTENANCE) & 점검 중이면 예약 불가 \\
+description & TEXT & NULL 허용 & 기본 장비 안내 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering\small
+\caption{equipment 테이블 (추가 장비)}
+\begin{tabularx}{\linewidth}{l l P Y}
+\toprule
+컬럼 & 타입 & 제약조건 & 설명 \\
+\midrule
+equipment\_id & SERIAL & PK & 장비 번호 \\
+name & VARCHAR(50) & NOT NULL, UNIQUE & 장비 이름 \\
+category & VARCHAR(20) & NOT NULL, CHECK (MIC, AMP, KEYBOARD, GUITAR, BASS) & 종류 \\
+description & TEXT & NULL 허용 & 옵션 안내 \\
+total\_qty & INT & CHECK (NULL 또는 $\ge$ 0) & 보유 수량. NULL이면 수량 제한 없음(마이크) \\
+hourly\_fee & INT & NOT NULL, CHECK ($\ge$ 0) & 현재 시간당 대여료 \\
+status & VARCHAR(10) & NOT NULL, CHECK (ACTIVE, INACTIVE) & 사용 중지 여부 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering\small
+\caption{room\_equipment\_limit 테이블 (합주실별 장비 최대 수량)}
+\begin{tabularx}{\linewidth}{l l P Y}
+\toprule
+컬럼 & 타입 & 제약조건 & 설명 \\
+\midrule
+room\_id & INT & PK, FK $\to$ room & 합주실 \\
+equipment\_id & INT & PK, FK $\to$ equipment & 장비 \\
+max\_qty & INT & NOT NULL, CHECK ($\ge$ 0) & 그 방에 둘 수 있는 최대 수량 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering\small
+\caption{reservation 테이블 (예약)}
+\begin{tabularx}{\linewidth}{l l P Y}
+\toprule
+컬럼 & 타입 & 제약조건 & 설명 \\
+\midrule
+reservation\_id & SERIAL & PK & 예약 번호 \\
+user\_id & INT & NOT NULL, FK $\to$ app\_user & 예약한 이용자 \\
+room\_id & INT & NOT NULL, FK $\to$ room & 예약한 합주실 \\
+period & TSTZRANGE & NOT NULL, CHECK 4개, EXCLUDE & 이용 시간 [시작, 종료) \\
+headcount & INT & NOT NULL, CHECK ($>$ 0) & 인원 \\
+room\_rate & INT & NOT NULL, CHECK ($\ge$ 0) & 예약 시점의 시간당 요금 \\
+status & VARCHAR(12) & NOT NULL, CHECK (RESERVED, CHECKED\_IN, COMPLETED, CANCELLED) & 예약 상태 \\
+created\_at & TIMESTAMPTZ & NOT NULL & 예약 시각 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering\small
+\caption{reservation\_equipment 테이블 (예약별 장비 대여)}
+\begin{tabularx}{\linewidth}{l l P Y}
+\toprule
+컬럼 & 타입 & 제약조건 & 설명 \\
+\midrule
+reservation\_id & INT & PK, FK $\to$ reservation (CASCADE) & 예약 \\
+equipment\_id & INT & PK, FK $\to$ equipment & 빌린 장비 \\
+quantity & INT & NOT NULL, CHECK ($>$ 0), 트리거 & 수량 (방별 최대 수량 이하) \\
+unit\_fee & INT & NOT NULL, CHECK ($\ge$ 0) & 예약 시점의 시간당 대여료 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering\small
+\caption{reservation\_history 테이블 (상태 이력)}
+\begin{tabularx}{\linewidth}{l l P Y}
+\toprule
+컬럼 & 타입 & 제약조건 & 설명 \\
+\midrule
+history\_id & SERIAL & PK & 이력 번호 \\
+reservation\_id & INT & NOT NULL, FK $\to$ reservation (CASCADE) & 대상 예약 \\
+changed\_by & INT & NOT NULL, FK $\to$ app\_user & 처리자 \\
+from\_status & VARCHAR(12) & CHECK (상태값), NULL 허용 & 변경 전 상태. 예약 생성 때는 NULL \\
+to\_status & VARCHAR(12) & NOT NULL, CHECK (상태값) & 변경 후 상태 \\
+reason & VARCHAR(200) & NULL 허용 & 사유 (환불액, 미입실 등) \\
+changed\_at & TIMESTAMPTZ & NOT NULL & 변경 시각 \\
+\multicolumn{4}{l}{표 제약: CHECK (from\_status IS DISTINCT FROM to\_status)} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering\small
+\caption{payment 테이블 (결제·환불)}
+\begin{tabularx}{\linewidth}{l l P Y}
+\toprule
+컬럼 & 타입 & 제약조건 & 설명 \\
+\midrule
+payment\_id & SERIAL & PK & 결제 번호 \\
+reservation\_id & INT & NOT NULL, UNIQUE, FK $\to$ reservation (CASCADE) & 예약당 결제 1건 \\
+amount & INT & NOT NULL, CHECK ($>$ 0) & 결제 금액 \\
+method & VARCHAR(10) & NOT NULL, CHECK (CARD, EASY\_PAY) & 결제 수단 (모의) \\
+paid\_at & TIMESTAMPTZ & NOT NULL & 결제 시각 \\
+refund\_amount & INT & NOT NULL, CHECK ($\ge$ 0) & 환불 금액, 기본 0 \\
+refunded\_at & TIMESTAMPTZ & NULL 허용 & 환불 시각. 환불 전에는 NULL \\
+\multicolumn{4}{l}{표 제약: CHECK (refund\_amount $\le$ amount)} \\
+\multicolumn{4}{l}{\phantom{표 제약: }CHECK ((refunded\_at IS NULL) = (refund\_amount = 0))} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\clearpage
+\subsection{정규화}
+각 테이블에서 다른 컬럼을 결정하는 결정자는 모두 그 테이블의 후보키다(그림~\ref{fig:fd}). 따라서 이행 종속과 부분 종속이 없어 3NF를 만족하고, 더 강한 BCNF도 만족한다.
+
+\begin{itemize}
+  \item 이용자·합주실·장비 정보를 예약 테이블에 함께 두면 이메일이나 요금을 바꿀 때 여러 행을 고쳐야 하는 갱신 이상이 생긴다. 그래서 이용자 $\to$ 이름·이메일, 합주실 $\to$ 수용 인원·요금, 장비 $\to$ 보유 수량·대여료처럼 결정되는 대상별로 app\_user, room, equipment로 나눴고, 예약은 번호(FK)로만 가리킨다.
+  \item 예약과 장비의 다대다 관계는 (reservation\_id, equipment\_id)를 기본키로 하는 reservation\_equipment로 분리했다. 수량은 이 키 전체에 종속된다.
+  \item 방별 최대 수량은 (room\_id, equipment\_id)에 종속되므로 room\_equipment\_limit로 분리했다.
+  \item 결제는 예약 1건에 0--1건이고 금액·환불은 결제 번호(또는 UNIQUE인 reservation\_id)에 종속되므로 payment로 분리했다.
+\end{itemize}
+
+일부러 따로 저장한 값은 두 가지다. 첫째, reservation.\allowbreak room\_rate와 reservation\_\allowbreak equipment.\allowbreak unit\_fee는 \emph{예약 시점의 약정 요금}이다. 합주실 요금이 바뀌어도 지난 예약과 매출은 그때 금액이어야 하므로 room.hourly\_rate와는 다른 사실로 보고 예약할 때 복사한다. payment.amount는 실제로 청구한 거래 사실이며 환불 상한과 매출의 기준이다. 같은 트랜잭션에서 INSERT \ldots{} SELECT로 계산해 넣으므로 예약 요금과 어긋나지 않는다(TEST-15에서 불일치 0건). 반대로 총 요금, 장비 가용 수량, 통계 값은 저장하지 않고 필요할 때 계산한다.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\linewidth]{fd_table.png}
+  \caption{테이블별 함수 종속과 후보키}
+  \label{fig:fd}
+\end{figure}
+
+\subsection{무결성 제약조건}
+규칙은 응용 프로그램이 아니라 DB가 지킨다. 그래서 psql로 직접 넣어도 같은 규칙이 적용된다. 위반하면 SQLSTATE와 함께 거부된다: 중복 키 23505, 없는 참조 23503, CHECK·트리거 23514, EXCLUDE 23P01, NOT NULL 23502.
+
+\begin{Verbatim}
+CREATE TABLE reservation (
+    reservation_id  SERIAL PRIMARY KEY,
+    user_id         INT         NOT NULL REFERENCES app_user (user_id),
+    room_id         INT         NOT NULL REFERENCES room (room_id),
+    period          TSTZRANGE   NOT NULL,
+    headcount       INT         NOT NULL CHECK (headcount > 0),
+    room_rate       INT         NOT NULL CHECK (room_rate >= 0),   -- 예약 시점의 시간당 요금
+    status          VARCHAR(12) NOT NULL DEFAULT 'RESERVED'
+                    CHECK (status IN ('RESERVED', 'CHECKED_IN', 'COMPLETED', 'CANCELLED')),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT chk_period_30min CHECK (                            -- 30분 단위
+        date_trunc('minute', lower(period)) = lower(period)
+        AND date_trunc('minute', upper(period)) = upper(period)
+        AND EXTRACT(MINUTE FROM lower(period))::int % 30 = 0
+        AND EXTRACT(MINUTE FROM upper(period))::int % 30 = 0),
+    CONSTRAINT chk_period_length CHECK (                           -- 1~4시간
+        upper(period) - lower(period) BETWEEN INTERVAL '1 hour' AND INTERVAL '4 hours'),
+    CONSTRAINT chk_period_open_hours CHECK (                       -- 09시 이후 시작, 같은 날 종료
+        (lower(period) AT TIME ZONE 'Asia/Seoul')::time >= TIME '09:00'
+        AND (lower(period) AT TIME ZONE 'Asia/Seoul')::date
+          = ((upper(period) - INTERVAL '1 microsecond') AT TIME ZONE 'Asia/Seoul')::date),
+    -- 같은 합주실에 시간이 겹치는 활성 예약 금지 (btree_gist 확장 필요)
+    CONSTRAINT excl_room_period EXCLUDE USING gist (room_id WITH =, period WITH &&)
+        WHERE (status IN ('RESERVED', 'CHECKED_IN'))
+);
+
+CREATE TABLE payment (
+    payment_id      SERIAL PRIMARY KEY,
+    reservation_id  INT NOT NULL UNIQUE REFERENCES reservation (reservation_id) ON DELETE CASCADE,
+    amount          INT NOT NULL CHECK (amount > 0),
+    method          VARCHAR(10) NOT NULL DEFAULT 'CARD' CHECK (method IN ('CARD', 'EASY_PAY')),
+    paid_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    refund_amount   INT NOT NULL DEFAULT 0 CHECK (refund_amount >= 0),
+    refunded_at     TIMESTAMPTZ,
+    CONSTRAINT chk_refund_le_amount CHECK (refund_amount <= amount),
+    CONSTRAINT chk_refund_time      CHECK ((refunded_at IS NULL) = (refund_amount = 0))
+);
+\end{Verbatim}
+
+\begin{itemize}
+  \item EXCLUDE: UNIQUE는 값이 같은지만 볼 수 있지만, 예약은 값이 달라도 시간이 겹치면 안 된다. EXCLUDE는 ``같은 방(=)이면서 기간이 겹치는(\&\&) 활성 행''이 있으면 거부한다. 취소·완료된 예약은 WHERE 조건에서 빠져 그 자리를 다시 예약할 수 있다.
+  \item 트리거 trg\_equipment\_limit: 대여 수량(reservation\_equipment)과 방별 최대 수량(room\_equipment\_limit)은 다른 테이블에 있어 CHECK로 비교할 수 없다. 대여 행의 INSERT·UPDATE 직전에 최대 수량을 찾아 넘으면 23514로 거부한다.
+  \item NULL 처리: NULL을 허용하는 컬럼은 의미가 정해진 경우만이다. phone, description, reason은 선택 입력, password\_hash가 NULL이면 로그인 불가 계정, total\_qty가 NULL이면 수량 제한 없음, from\_status는 예약 생성 이력에서만 NULL, refunded\_at은 환불 전까지 NULL이다. 나머지는 모두 NOT NULL이다.
+\end{itemize}
+
+% =====================================================================
+\section{질의와 인덱스}
+
+\subsection{기능--함수--질의 대응}
+질의 32개의 SQL은 spec\_data.py 한 곳에 쓰고, 스크립트(gen\_queries.py)가 이것으로 src/lib/queries.ts를 만든다. 그래서 명세서의 SQL과 실제로 실행되는 SQL이 같다.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{l l l Y}
+\toprule
+기능 & 함수 & 질의 & 설명 \\
+\midrule
+FEAT-01 & FUNC-01 & QRY-09, 10, 31 & 빈 합주실 검색, 시간대 장비 가용 수량, 방별 최대 수량 \\
+FEAT-02 & FUNC-02 & QRY-01--08, 13 & 이용자 잠금, 방 공유 잠금, 예약 INSERT, 장비 잠금·사용량, 대여·이력·결제 저장 \\
+FEAT-03 & FUNC-03 & QRY-11, 14, 08 & 조건부 취소, 환불 기록, 이력 \\
+FEAT-04 & FUNC-04 & QRY-12, 08 & 조건부 입실 확인, 이력 \\
+FEAT-04 & FUNC-05 & QRY-15 & 이용 종료 일괄 마감 + 이력 (데이터 변경 CTE) \\
+FEAT-05 & FUNC-06 & QRY-16 & 내 예약 목록 (결제·환불 포함) \\
+FEAT-05 & FUNC-07 & QRY-17 & 관리자 복합 조건 검색, 정렬, 페이지 \\
+FEAT-05 & FUNC-08 & QRY-18 & 날짜별 예약 현황표 \\
+FEAT-05 & FUNC-09 & QRY-27 & 예약 상태 이력 \\
+FEAT-06 & FUNC-10, 11 & QRY-19--22 & 합주실·장비 등록·수정 \\
+FEAT-06 & FUNC-15 & QRY-29, 30 & 합주실·장비 목록 \\
+FEAT-07 & FUNC-12 & QRY-23--26 & 이용률, 시간대별 예약·취소, 장비별 대여, 월별 매출·환불·미입실 \\
+FEAT-08 & FUNC-13 & QRY-28 & 역할 확인 \\
+FEAT-08 & FUNC-16 & QRY-32 & 로그인 (해시 조회) \\
+FEAT-09 & FUNC-14 & -- & 트랜잭션 공통 처리 (BEGIN·COMMIT·ROLLBACK, 교착 재시도) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{주요 질의}
+
+\paragraph{QRY-09 예약 가능 합주실 검색} 바깥 질의가 합주실을 하나씩 보고, 상관 서브쿼리가 그 방에 요청 시간과 겹치는 활성 예약이 있는지 확인한다. NOT EXISTS로 겹치는 예약이 하나도 없는 방만 남긴다.
+\begin{Verbatim}
+SELECT rm.room_id, rm.name, rm.capacity, rm.hourly_rate
+FROM room rm
+WHERE rm.status = 'AVAILABLE'
+  AND rm.capacity >= $3
+  AND NOT EXISTS (
+      SELECT 1 FROM reservation r
+      WHERE r.room_id = rm.room_id
+        AND r.status IN ('RESERVED', 'CHECKED_IN')
+        AND r.period && tstzrange($1::timestamptz, $2::timestamptz, '[)'))
+ORDER BY rm.hourly_rate, rm.room_id;
+\end{Verbatim}
+
+\paragraph{QRY-13 결제 저장} 예약 트랜잭션 안에서, 방금 저장한 예약 요금과 장비 단가로 금액을 계산해 결제 1건을 넣는다. 장비가 없는 예약도 결제되도록 LEFT JOIN과 COALESCE를 쓴다.
+\begin{Verbatim}
+INSERT INTO payment (reservation_id, amount, method)
+SELECT r.reservation_id,
+       (r.room_rate + COALESCE(SUM(re.quantity * re.unit_fee), 0))
+         * EXTRACT(EPOCH FROM upper(r.period) - lower(r.period)) / 3600,
+       $2
+FROM reservation r
+LEFT JOIN reservation_equipment re ON re.reservation_id = r.reservation_id
+WHERE r.reservation_id = $1
+GROUP BY r.reservation_id
+RETURNING payment_id, amount;
+\end{Verbatim}
+
+\paragraph{QRY-26 월별 매출·환불·미입실 통계} CTE pay에서 예약과 결제를 JOIN하고, EXISTS로 이력에 입실 기록이 있는지 확인한다. 월별로 묶어 매출(결제 $-$ 환불), 환불액, 취소 건수와 비율, 미입실 건수와 비율을 집계한다.
+\begin{Verbatim}
+WITH pay AS (
+    SELECT date_trunc('month', lower(r.period)) AS month, r.status,
+           p.amount, p.refund_amount,
+           EXISTS (SELECT 1 FROM reservation_history h
+                   WHERE h.reservation_id = r.reservation_id
+                     AND h.to_status = 'CHECKED_IN') AS checked_in
+    FROM reservation r
+    JOIN payment p ON p.reservation_id = r.reservation_id
+    WHERE lower(r.period) >= $1::date AND lower(r.period) < $2::date
+)
+SELECT month,
+       SUM(amount - refund_amount) AS revenue,
+       SUM(refund_amount) AS refunded,
+       count(*) FILTER (WHERE status = 'CANCELLED') AS cancel_cnt,
+       round(100.0 * count(*) FILTER (WHERE status = 'CANCELLED') / count(*), 1) AS cancel_rate,
+       count(*) FILTER (WHERE status = 'COMPLETED' AND NOT checked_in) AS no_checkin_cnt,
+       round(100.0 * count(*) FILTER (WHERE status = 'COMPLETED' AND NOT checked_in)
+             / NULLIF(count(*) FILTER (WHERE status = 'COMPLETED'), 0), 1) AS no_checkin_rate
+FROM pay
+GROUP BY month
+ORDER BY month;
+\end{Verbatim}
+
+\subsection{인덱스와 실행 계획}
+자주 쓰는 조회의 WHERE·ORDER BY에 맞춰 인덱스 4개를 만들었다. PK·UNIQUE·EXCLUDE는 PostgreSQL이 인덱스를 자동으로 만든다.
+\begin{Verbatim}
+CREATE INDEX idx_reservation_user_start   ON reservation (user_id, lower(period));      -- 내 예약, 미래 예약 수
+CREATE INDEX idx_reservation_status_start ON reservation (status, lower(period));       -- 관리자 복합 검색
+CREATE INDEX idx_res_equipment_equipment  ON reservation_equipment (equipment_id);      -- 시간대 장비 사용량
+CREATE INDEX idx_history_reservation      ON reservation_history (reservation_id, changed_at);  -- 예약 이력
+\end{Verbatim}
+
+비교는 트랜잭션 안에서 인덱스를 DROP하고 EXPLAIN ANALYZE를 실행한 뒤 ROLLBACK하는 방식으로 했다(\texttt{./jamroom explain}). DDL도 롤백되므로 같은 데이터·같은 조건에서 인덱스 유무만 바꿔 비교할 수 있다. 데이터는 예약·결제 4,006행, 장비 대여 4,240행, 이력 11,242행이다.
+
+\begin{center}
+\small
+\begin{tabular}{l l l r}
+\toprule
+질의 & 인덱스 있음 & 인덱스 없음 & 차이 \\
+\midrule
+QRY-16 내 예약 목록 & Index Scan Backward, 0.072 ms & Seq Scan + Sort, 0.997 ms & 약 14배 \\
+QRY-17 예약 복합 검색 & Index Scan Backward, 0.100 ms & Seq Scan + Sort, 0.445 ms & 약 4배 \\
+QRY-27 예약 처리 이력 & Index Scan, 0.033 ms & Seq Scan, 0.593 ms & 약 18배 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{explain.png}
+  \caption{인덱스 유무에 따른 실행 시간 (EXPLAIN ANALYZE)}
+  \label{fig:explain}
+\end{figure}
+
+\subsection{SQL 인젝션 방지}
+모든 질의는 node-postgres의 매개변수 바인딩으로 실행한다. SQL 문장에는 \$1, \$2 같은 자리만 있고 값은 배열로 따로 보내므로, 입력값이 SQL로 해석되지 않는다. 예약 INSERT는 다음과 같이 호출한다(src/lib/service/reservation.ts).
+\begin{Verbatim}
+const reservationId = (await c.query(Q.QRY_04,
+  [input.userId, input.roomId, start, end, input.headcount, room.hourly_rate])).rows[0].reservation_id;
+\end{Verbatim}
+정렬 컬럼은 값이 아니라 SQL 구문이라 매개변수로 보낼 수 없다. 그래서 정해 둔 목록(화이트리스트)에 있는 키만 받고, 없으면 오류로 거부한다(src/lib/service/query.ts).
+\begin{Verbatim}
+const SORTS: Record<string, string> = {           // 정렬 컬럼 화이트리스트 (값은 모두 매개변수)
+  start: "lower(r.period) DESC",
+  room: "rm.name, lower(r.period) DESC",
+  user: "u.name, lower(r.period) DESC",
+  status: "r.status, lower(r.period) DESC",
+};
+if (!SORTS[sort]) throw new AppError("ValidationError", `허용되지 않은 정렬 기준입니다: ${sort}`);
+\end{Verbatim}
+TEST-11에서 이용자명 검색에 SQL 문자열을 넣었을 때 값으로만 처리되어 0건이 나오고 테이블이 바뀌지 않는 것을 확인했다.
+
+% =====================================================================
+\section{트랜잭션과 동시성}
+
+\subsection{트랜잭션 범위}
+예약 1건(FUNC-02)은 다음 작업을 하나의 트랜잭션으로 묶는다. 하나라도 실패하면 예약만 있고 장비나 결제가 없는 반쪽 데이터가 생기기 때문이다.
+\begin{Verbatim}
+BEGIN;                                                       -- READ COMMITTED
+SELECT role FROM app_user WHERE user_id = $1 FOR UPDATE;     -- QRY-01 이용자 잠금
+SELECT count(*) ... FROM reservation WHERE user_id = $1 ...; -- QRY-02 미래 예약 3건 미만 확인
+SELECT capacity, hourly_rate, status FROM room
+ WHERE room_id = $1 FOR SHARE;                               -- QRY-03 방 공유 잠금, 점검·인원 확인
+INSERT INTO reservation (...) VALUES (...);                  -- QRY-04 EXCLUDE가 겹침 검사
+SELECT ... FROM equipment WHERE equipment_id = ANY($1)
+ ORDER BY equipment_id FOR UPDATE;                           -- QRY-05 장비 잠금 (ID 오름차순)
+SELECT re.equipment_id, SUM(re.quantity) ...;                -- QRY-06 잠금 뒤 시간대 사용량 계산
+INSERT INTO reservation_equipment (...) VALUES (...);        -- QRY-07 트리거가 방별 최대 수량 검사
+INSERT INTO reservation_history (...) VALUES (...);          -- QRY-08 상태 이력
+INSERT INTO payment (...) SELECT ...;                        -- QRY-13 결제 저장
+COMMIT;
+\end{Verbatim}
+취소(FUNC-03)는 조건부 취소 UPDATE(QRY-11), 환불 기록(QRY-14), 이력(QRY-08)을 한 트랜잭션으로 처리한다. 이용 종료 마감(FUNC-05)은 대상 선택·상태 변경·이력 저장을 데이터 변경 CTE 한 문장(QRY-15)으로 처리한다.
+
+\subsection{격리 수준}
+PostgreSQL 기본값인 READ COMMITTED를 쓴다. 각 문장은 그 문장이 시작할 때 커밋된 데이터를 본다. 따라서 행 잠금을 기다렸다가 얻은 뒤 실행하는 다음 문장은 상대가 방금 커밋한 최신 값을 본다. 장비 사용량(QRY-06)을 장비 잠금(QRY-05) 뒤에 계산하는 이유가 이것이다. SERIALIZABLE은 충돌할 때마다 직렬화 실패로 트랜잭션 전체를 다시 해야 해서 동시 예약이 몰리면 재시도가 많아진다. 이 시스템에서 경쟁이 생기는 지점은 이용자·장비·예약 행으로 정해져 있으므로, 그 행만 잠그는 READ COMMITTED로 충분하다.
+
+\subsection{갱신 손실 방지}
+\begin{itemize}
+  \item 같은 방 겹치는 시간: EXCLUDE 제약이 저장 시점에 검사한다. 상대 행이 아직 커밋 전이면 그 트랜잭션이 끝날 때까지 기다렸다가 판단하므로, ``둘 다 비어 있다고 보고 둘 다 저장''하는 일이 없다.
+  \item 마지막 장비: 장비 행을 SELECT \ldots{} FOR UPDATE로 잠근 뒤 사용량을 계산한다. 늦은 쪽은 잠금을 기다렸다가 먼저 커밋된 대여를 보고 가용 0으로 거부된다.
+  \item 같은 이용자의 동시 예약: 이용자 행을 FOR UPDATE로 잠가 미래 예약 수 확인과 INSERT를 한 줄로 세운다(최대 3건 유지, TEST-04).
+  \item 취소·입실 확인: 현재 상태를 조건으로 하는 UPDATE를 쓴다. 기다리던 두 번째 요청은 먼저 요청이 커밋한 뒤 WHERE를 최신 행에 다시 평가해 0행이 되고, 0행이면 환불 단계로 가지 않는다. 환불 UPDATE에도 refunded\_at IS NULL 조건이 있고 CHECK가 환불액 $\le$ 결제액을 지킨다.
+  \item 관리자의 점검 전환: 예약은 방 행을 FOR SHARE로 잡는다. 예약끼리는 서로 막지 않지만, 예약 중에 방을 점검으로 바꾸는 UPDATE는 기다리게 된다.
+\end{itemize}
+
+\subsection{교착 상태 처리}
+예방: 잠그는 순서를 이용자 $\to$ 합주실 $\to$ 장비(ID 오름차순)로 고정했다. 모든 트랜잭션이 같은 순서로 잠그므로 서로 상대의 잠금을 기다리는 순환이 생기지 않는다. 같은 장비를 두 번 적어도 합쳐서 한 번만 잠근다.
+복구: 그래도 40P01(교착)이나 40001(직렬화 실패)이 나면 withTransaction이 ROLLBACK한 뒤 트랜잭션 전체를 처음부터 최대 3번까지 다시 실행한다(src/lib/db.ts).
+\begin{Verbatim}
+const RETRYABLE = new Set(["40P01", "40001"]); // deadlock_detected, serialization_failure
+export async function withTransaction<T>(fn: (client: PoolClient) => Promise<T>, retries = 3): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN"); // 기본 격리 수준 READ COMMITTED
+      const result = await fn(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (e: any) {
+      await client.query("ROLLBACK").catch(() => {});
+      if (RETRYABLE.has(e?.code) && attempt < retries) continue;   // 처음부터 재시도
+      throw e instanceof AppError ? e : fromPgError(e);
+    } finally {
+      client.release();
+    }
+  }
+}
+\end{Verbatim}
+
+\subsection{실패 시 롤백}
+트랜잭션 안의 어떤 문장이 실패해도(제약 위반, 장비 부족, 권한·규칙 오류) withTransaction이 ROLLBACK하므로 그 트랜잭션에서 쓴 행은 하나도 남지 않는다. 예를 들어 장비 부족(TEST-05)은 예약 INSERT까지 진행된 뒤 실패하지만, 예약 행도 함께 취소되어 네 테이블의 행 수가 그대로다. 프로그램이 커밋 전에 강제 종료되면(TEST-07, Ctrl+C) DB 연결이 끊기고 PostgreSQL이 커밋되지 않은 트랜잭션을 자동으로 ROLLBACK한다. 오류는 SQLSTATE별로 사용자에게 알기 쉬운 메시지로 바꿔 보여 준다.
+
+% =====================================================================
+\section{테스트 결과}
+
+\subsection{테스트 명세와 결과}
+테스트 18개는 JamRoom\_spec.xlsx의 Test 시트에 있고, \texttt{bash scripts/run\_tests.sh} 한 번으로 자동 실행된다. 각 테스트는 명령을 실행한 뒤 DB를 직접 조회해 결과를 확인한다. 결과는 18개 모두 통과다.
+
+\begin{center}
+\scriptsize
+\begin{tabularx}{\linewidth}{l l Y Y Y c}
+\toprule
+ID & 요구사항 & 입력 & 기대 결과 & 실제 결과 & 통과 \\
+\midrule
+TEST-01 & REQ-01, 02, 03 & 검색 → B룸+마이크 2개 예약·결제 → 내 예약 → 이력 & 결제 44,000원, 예약·장비·이력·결제 각 1행 & 결제 44,000원, 네 테이블 각 1행, 재검색에서 B룸 제외 & O \\
+TEST-02 & REQ-01 & C룸 19--21시 / 20--22시 동시 예약 & 1건 성공, 1건 23P01 & 늦은 쪽이 대기 후 23P01 거부, 활성 예약 1행 & O \\
+TEST-03 & REQ-02, 03 & 보유 1대 키보드를 두 예약이 동시에 대여 & 1건만 성공, 실패 쪽 예약 행 없음 & 늦은 쪽이 잠금 대기 후 가용 0으로 롤백, 대여 합계 1 & O \\
+TEST-04 & REQ-05 & 미래 예약 2건인 이용자가 2건 동시 요청 & 1건 성공, 미래 예약 3건 & 두 번째는 ``현재 3건''으로 거부, 3건 유지 & O \\
+TEST-05 & REQ-03 & 키보드 2대 요청 (보유 1대) & 오류, 네 테이블 변화 없음 & 가용 수량 오류, 예약 행까지 롤백 & O \\
+TEST-06 & REQ-04 & 19:10 시작, 23--01시, 5시간 예약 & 각각 CHECK 23514 & chk\_period\_30min, open\_hours, length로 거부 & O \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{center}
+\scriptsize
+\begin{tabularx}{\linewidth}{l l Y Y Y c}
+\toprule
+ID & 요구사항 & 입력 & 기대 결과 & 실제 결과 & 통과 \\
+\midrule
+TEST-07 & REQ-03 & 예약 INSERT 후 커밋 전 Ctrl+C & 해당 시간대 0행, 재예약 가능 & 0행, 행 수 변화 없음, 같은 시간 재예약 성공 & O \\
+TEST-08 & REQ-06, 08 & 타인 예약 취소, 본인 취소 후 재취소, 3시간 이내 취소 & 본인 첫 취소만 성공, 100\% 환불 & 나머지 모두 거부, 취소 이력 1행, 전액 환불 & O \\
+TEST-09 & REQ-06 & 같은 예약 동시 두 번 취소 & 취소 1건, 환불 1번 & 두 번째는 0행으로 롤백, 48,000원 1번 환불 & O \\
+TEST-10 & REQ-06, 15 & 5시간 전 이용자 취소, 관리자 취소, 초과 환불·두 번째 결제 SQL 직접 실행 & 50\% / 100\% 환불, 23514 / 23505 & 32,000원 중 16,000원, 38,000원 전액, 두 시도 모두 거부 & O \\
+TEST-11 & REQ-12 & 이용자로 관리자 기능 호출, 검색에 SQL 문자열 & 권한 거부, 검색 0건 & 권한 없음 오류, 0건, 테이블 변화 없음 & O \\
+TEST-12 & REQ-13 & QRY-16, 17, 27 인덱스 유무 비교 & 있음 Index Scan, 없음 Seq Scan & 0.072→0.997, 0.100→0.445, 0.033→0.593 ms & O \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{center}
+\scriptsize
+\begin{tabularx}{\linewidth}{l l Y Y Y c}
+\toprule
+ID & 요구사항 & 입력 & 기대 결과 & 실제 결과 & 통과 \\
+\midrule
+TEST-13 & REQ-13 & 스키마·초기 데이터 재생성 & 테이블 8개, 예약마다 결제 1행 & 예약·결제 4,006행, 대여 4,240행, 이력 11,242행 & O \\
+TEST-14 & REQ-07, 09 & D룸 점검 전환, 입실 확인 2번, 미입실 예약 마감 & 점검 중 예약 불가, 입실 1번만, 미입실은 환불 없이 완료 & 점검 중 거부, 두 번째 입실 거부, COMPLETED·환불 0·``미입실'' 이력 & O \\
+TEST-15 & REQ-11 & 월별 통계와 직접 집계 비교 & 값 일치, 결제액 불일치 0 & 매출 7,659,500원·환불 574,500원·취소 12건 일치, 불일치 0 & O \\
+TEST-16 & REQ-14 & E룸 일렉기타 3대, SQL로 직접 초과 INSERT·UPDATE & 트리거가 23514로 거부 & 앱·직접 SQL 모두 trg\_equipment\_limit로 거부 & O \\
+TEST-17 & REQ-12 & 틀린 비밀번호, 쿠키 없음·위조, 이용자의 관리자 호출 & 401 / 403, 해시만 저장 & 평문 0건, 401·401·403, 현황표에 남의 이름 0개 & O \\
+TEST-18 & REQ-15 & 같은 이름 합주실, 중복 (예약, 장비), 없는 이용자·장비 & 23505 / 23503, 행 수 그대로 & 23505 두 건, 23503 두 건, 변화 없음 & O \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{시연 상황별 결과}
+시연 영상은 실습 서버에서 웹 화면과 CLI로 찍었다. 실행 방법은 README에 있다.
+
+\paragraph{정상 실행과 결과 검증}
+이용자1이 웹에서 B룸 19:00--21:00과 마이크 2개를 예약하고 44,000원을 결제했다. 내 예약 화면에 결제 금액이 표시되고, DB를 조회하면 reservation, reservation\_equipment, reservation\_history, payment에 각각 1행이 생긴 것을 확인했다(그림~\ref{fig:demo-normal}).
+
+\paragraph{동시 트랜잭션}
+같은 방의 겹치는 시간을 두 요청이 동시에 예약하면 늦은 쪽이 1.2초 기다렸다가 23P01로 거부됐다(그림~\ref{fig:demo-room}). 보유 1대인 장비는 늦은 쪽이 장비 잠금을 기다린 뒤 가용 0으로 롤백됐다. 같은 예약을 동시에 두 번 취소하면 두 번째 요청이 0행이 되어 환불이 48,000원 한 번만 기록됐다(그림~\ref{fig:demo-cancel}).
+
+\paragraph{잘못된 입력}
+10:10 시작(30분 단위 위반)은 23514 chk\_period\_30min, E룸 일렉기타 3대는 23514 trg\_equipment\_limit, 이미 결제된 예약에 두 번째 결제를 넣는 SQL은 23505로 거부됐다. 거부된 뒤 관련 테이블의 행 수는 바뀌지 않았다(그림~\ref{fig:demo-invalid}).
+
+\paragraph{실행 중 중단(롤백)}
+\texttt{JAMROOM\_PAUSE\_AFTER=reservation}으로 예약 INSERT 직후 10초 동안 멈추게 하고 그때 Ctrl+C로 프로그램을 끊었다. 그 시간대를 조회하면 예약·결제가 0행이었고, 같은 시간을 바로 다시 예약할 수 있었다(그림~\ref{fig:demo-abort}).
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.9\linewidth]{demo_normal.png}
+  \caption{정상 실행: 예약 1건 후 네 테이블에 각 1행}
+  \label{fig:demo-normal}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.9\linewidth]{demo_race_room.png}
+  \caption{동시 트랜잭션: 같은 합주실 겹치는 시간 동시 예약}
+  \label{fig:demo-room}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.9\linewidth]{demo_race_gear.png}
+  \caption{동시 트랜잭션: 마지막 장비 동시 대여}
+  \label{fig:demo-gear}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.9\linewidth]{demo_race_cancel.png}
+  \caption{동시 트랜잭션: 같은 예약 동시 취소}
+  \label{fig:demo-cancel}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.9\linewidth]{demo_invalid.png}
+  \caption{잘못된 입력: 제약 위반으로 거부}
+  \label{fig:demo-invalid}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.9\linewidth]{demo_abort.png}
+  \caption{실행 중 중단: Ctrl+C 후 자동 ROLLBACK}
+  \label{fig:demo-abort}
+\end{figure}
+
+\clearpage
+% =====================================================================
+\section{결론}
+합주실 예약에서 생길 수 있는 중복 예약, 장비 초과 대여, 반쪽 저장, 이중 환불을 EXCLUDE, CHECK, UNIQUE 제약과 트리거, 행 잠금, 조건부 UPDATE, 트랜잭션으로 막았고, 테스트 18개와 시연으로 확인했다. 한계와 개선할 점은 다음과 같다.
+
+\begin{itemize}
+  \item 결제는 모의 처리다. 실제 결제 대행사를 붙이면 외부 응답을 DB 트랜잭션 안에서 기다릴 수 없으므로, ``결제 대기'' 상태로 시간을 먼저 잡고 결제 완료 시 확정, 일정 시간 안에 완료되지 않으면 자동 취소하는 흐름이 필요하다.
+  \item 회원가입이 없고 로그인은 시연 계정 3개만 된다. 나머지 이용자는 통계용 가상 데이터다.
+  \item 시연용 CLI는 서버 안에서만 쓰는 도구라 로그인 없이 이용자 번호를 받는다. 웹 요청은 모두 서명 쿠키를 거친다.
+  \item 이용 종료 마감은 관리자가 버튼으로 실행한다. 스케줄러로 주기 실행하면 운영이 편해진다.
+  \item 데이터가 수십만 건으로 늘면 통계 질의는 월별 집계 테이블이나 구체화 뷰로 미리 계산해 두는 것이 좋다.
+\end{itemize}
+
+% =====================================================================
+\appendix
+\section{저장소와 시연 동영상}
+\begin{itemize}
+  \item 저장소: \url{https://github.com/eunchan98/DB_termproject}
+  \item 시연 동영상: \url{https://drive.google.com/file/d/1Nwjqh7P1JlON0Ry66_kN7PUTLubL73MF/view?usp=sharing}
+\end{itemize}
+
+\end{document}

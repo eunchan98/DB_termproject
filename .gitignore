@@ -1,0 +1,14 @@
+.env
+node_modules/
+dist/
+runtime/
+node-runtime.tar.gz
+pgdata/
+server.log
+server.pid
+__pycache__/
+*.aux
+*.log
+*.out
+*.toc
+.DS_Store

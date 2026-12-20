@@ -1,0 +1,138 @@
+# JamRoom: 합주실 시간 예약 및 장비 대여 관리 시스템
+
+데이터베이스체제 텀프로젝트 · 1인 팀 JamRoom · 김은찬 (2022112037)
+
+합주실을 30분 단위로 예약하면서 장비를 함께 빌리고 바로 결제(모의 결제)하는 웹 시스템이다. 같은 방의 시간 겹침, 장비 초과 대여, 예약·결제의 반쪽 저장, 이중 환불은 PostgreSQL의 제약조건(EXCLUDE, CHECK, UNIQUE, 트리거)과 트랜잭션·행 잠금으로 막는다. 이용자는 예약·결제·취소(환불)를 하고, 관리자는 입실 확인, 이용 종료 마감, 합주실·장비 관리, 통계 조회를 한다.
+
+## 실행 환경
+
+| 항목 | 내용 |
+|---|---|
+| DBMS | PostgreSQL 16 (btree_gist 확장 사용) |
+| 언어 | TypeScript 5.7, Node.js 18 이상 (실습 서버는 Node.js 18) |
+| 라이브러리 | Express 4.21, pg (node-postgres) 8.13 |
+| 화면 | HTML, CSS, JavaScript |
+| 실행 위치 | 실습 서버 203.252.136.17, DB 127.0.0.1:5433, 웹 포트 60037 |
+
+## 저장소 구성
+
+```
+README.md
+docs/      JamRoom_user-scenario.md, JamRoom_erd.pdf, JamRoom_spec.xlsx,
+           JamRoom_report.tex, JamRoom_report.pdf, 보고서 그림(*.png)
+sql/       schema.sql (테이블 8개, 제약조건, 트리거, 인덱스), seed.sql (가상 데이터)
+src/       응용 프로그램 (package.json, server.ts, lib/, public/, scripts/, setup.sh)
+           src/db 는 ../sql 을 가리키는 링크 (./jamroom db-init 이 sql/ 파일을 읽는다)
+slides/    발표자료 PDF
+.env.example  접속 정보 형식 (비밀번호 자리는 비어 있음)
+```
+
+## 실행 절차
+
+실습 서버에서 아래 명령을 차례로 실행한다. `<아이디>`는 실습 서버 아이디(DB 이름·DB 사용자와 같음)다.
+
+```bash
+# 0) 내려받기
+git clone https://github.com/eunchan98/DB_termproject.git
+cd DB_termproject
+
+# 1) 스키마 생성 (테이블 8개, 제약조건, 트리거, 인덱스) - DB 비밀번호를 물으면 입력
+psql -h 127.0.0.1 -p 5433 -U <아이디> -d <아이디> -f sql/schema.sql
+
+# 2) 초기 데이터 입력 (가상 데이터: 이용자 41명, 합주실 5개, 예약·결제 약 4천 건, 이력 약 1만 1천 건)
+psql -h 127.0.0.1 -p 5433 -U <아이디> -d <아이디> -f sql/seed.sql
+
+# 3) 접속 정보 설정: 예시 파일을 src/.env 로 복사한 뒤 비밀번호와 서명 키를 채운다
+cp .env.example src/.env
+nano src/.env
+#   DATABASE_URL=postgres://<아이디>:<DB비밀번호>@127.0.0.1:5433/<아이디>
+#   SESSION_SECRET=<32자 이상 아무 문자열>
+
+# 4) 프로그램 빌드와 실행
+cd src
+npm install
+npm run build
+npm start          # 웹: http://203.252.136.17:60037
+```
+
+3) 대신 `bash setup.sh`를 실행하면 DB 비밀번호만 입력받아 `.env`를 만들고, 스키마·초기 데이터 생성과 웹 실행까지 한 번에 한다(빌드는 4)의 `npm install && npm run build`를 먼저 해 둔다). 웹 서버 중지·재시작은 `bash setup.sh stop`, `bash setup.sh start`다.
+
+시연 계정 (모두 가상 계정, 비밀번호 `jamroom1234`)
+
+| 이메일 | 역할 |
+|---|---|
+| admin@jamroom.test | 관리자 |
+| user1@jamroom.test | 이용자1 |
+| user2@jamroom.test | 이용자2 |
+
+## 시연 상황별 실행 방법
+
+아래 명령은 모두 `src/` 폴더에서 실행한다. 날짜 2027-01-05는 초기 데이터에 예약이 없는 미래 날짜다. 시작 전에 `./jamroom db-init`으로 처음 상태를 만든다.
+
+### 1. 정상 실행과 결과 검증
+
+웹에서 user1로 로그인 → 2027-01-05 19:00~21:00, 3명 검색 → B룸 선택, 마이크 2개 추가 → 결제하고 예약하기 (결제 44,000원). CLI로도 같은 흐름을 실행하고 DB에 반영됐는지 확인할 수 있다.
+
+```bash
+./jamroom search --from "2027-01-05 19:00" --to "2027-01-05 21:00" --people 3
+./jamroom reserve --user 2 --room 2 --from "2027-01-05 19:00" --to "2027-01-05 21:00" --people 3 --gear 1:2
+./jamroom my --user 2
+# 결과 검증: 예약·장비·이력·결제가 각 1행 생겼는지 (<번호> = 위에서 나온 예약 번호)
+./jamroom q "SELECT (SELECT count(*) FROM reservation_equipment WHERE reservation_id=<번호>) AS equipment, (SELECT count(*) FROM reservation_history WHERE reservation_id=<번호>) AS history, (SELECT amount FROM payment WHERE reservation_id=<번호>) AS paid"
+```
+
+### 2. 동시 트랜잭션
+
+```bash
+# 같은 합주실, 겹치는 시간을 두 이용자가 동시에 예약 → 1건만 성공, 늦은 쪽은 23P01로 거부
+./jamroom race room --room 3 --from "2027-01-05 19:00" --to "2027-01-05 21:00" --other-from "2027-01-05 20:00" --other-to "2027-01-05 22:00" --users 3,4
+
+# 보유 1대인 장비를 두 이용자가 동시에 대여 → 1건만 성공, 실패 쪽은 예약까지 ROLLBACK
+./jamroom race gear --equipment 3 --qty 1 --from "2027-01-05 18:00" --to "2027-01-05 20:00" --users 5:1,6:5
+
+# 같은 예약을 동시에 두 번 취소 → 취소·환불은 1번만
+./jamroom reserve --user 13 --room 1 --from "2027-01-05 10:00" --to "2027-01-05 12:00" --people 2 --gear 2:1
+./jamroom race cancel --user 13 --id <위에서 나온 예약 번호>
+```
+
+### 3. 잘못된 입력
+
+```bash
+# 30분 단위가 아닌 시각 → CHECK chk_period_30min (23514)
+./jamroom reserve --user 8 --room 5 --from "2027-01-05 10:10" --to "2027-01-05 12:10" --people 3
+# 방별 최대 수량 초과 (E룸 일렉기타 최대 2대) → 트리거 trg_equipment_limit (23514)
+./jamroom reserve --user 9 --room 5 --from "2027-01-05 16:00" --to "2027-01-05 18:00" --people 3 --gear 6:3
+# 이미 결제된 예약에 두 번째 결제 → UNIQUE (23505)
+./jamroom try "INSERT INTO payment (reservation_id, amount) VALUES (<1번의 예약 번호>, 10000)"
+```
+
+### 4. 실행 중 중단과 롤백
+
+```bash
+# 예약 INSERT 직후 10초 멈춤 → 그동안 Ctrl+C
+JAMROOM_PAUSE_AFTER=reservation ./jamroom reserve --user 8 --room 2 --from "2027-01-05 13:00" --to "2027-01-05 15:00" --people 3
+# 그 시간대 예약 0행 → PostgreSQL이 자동 ROLLBACK
+./jamroom q "SELECT count(*) FROM reservation WHERE room_id=2 AND period && tstzrange('2027-01-05 13:00+09','2027-01-05 15:00+09')"
+```
+
+### 그 밖의 명령
+
+```bash
+./jamroom demo-setup                       # 입실·마감 시연용 예약 만들기 (09:15~23:00 사이에 실행)
+./jamroom checkin --admin 1 --id <번호>     # 입실 확인 (두 번째는 거부)
+./jamroom close --admin 1                   # 이용 시간이 끝난 예약 일괄 마감 (미입실 포함)
+./jamroom explain                           # 인덱스 유무 실행 계획 비교 (EXPLAIN ANALYZE)
+bash scripts/run_tests.sh                   # 테스트 18개 자동 실행 (시작과 끝에 DB 초기화)
+./jamroom help
+```
+
+## 시연 동영상
+
+- [시연 영상 (Google Drive, 약 4분, 자막 포함)](https://drive.google.com/file/d/1Nwjqh7P1JlON0Ry66_kN7PUTLubL73MF/view?usp=sharing)
+
+## 보안
+
+- 모든 SQL은 매개변수화 질의(`$1, $2 …`)로 실행한다. 정렬 컬럼만 화이트리스트에서 고른다.
+- DB 비밀번호와 쿠키 서명 키는 `src/.env`에만 두고, `.env`는 `.gitignore`에 넣어 저장소에 올리지 않는다.
+- 비밀번호는 scrypt 해시만 저장한다. 관리자 기능은 요청마다 DB의 역할을 다시 확인한다.
+- 초기 데이터의 이름·연락처는 모두 가상 데이터다.

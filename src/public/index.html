@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JamRoom · 합주실 예약</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="logged-out">
+<!-- 로그인 -->
+<section class="login" id="loginView">
+  <div class="login-card">
+    <div class="login-art">
+      <span class="mark"><svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></svg></span>
+      <h1>JamRoom</h1>
+      <p>합주실 시간 예약과 장비 대여를 한곳에서.</p>
+    </div>
+    <form class="login-form" id="loginForm" autocomplete="on">
+      <h2>로그인</h2>
+      <label>이메일<input type="email" id="loginEmail" autocomplete="username" required placeholder="user1@jamroom.test"></label>
+      <label>비밀번호<input type="password" id="loginPw" autocomplete="current-password" required></label>
+      <p class="login-err" id="loginErr" role="alert"></p>
+      <button type="submit" class="btn-garnet">로그인</button>
+    </form>
+  </div>
+</section>
+
+<div class="shell">
+  <!-- 사이드바 -->
+  <aside class="side">
+    <div class="brand">
+      <span class="mark"><svg viewBox="0 0 24 24"><path d="M9 18V6l11-2v12" /><circle cx="6" cy="18" r="3" /><circle cx="17" cy="16" r="3" /></svg></span>
+      <div><b>JamRoom</b><small>합주실 예약</small></div>
+    </div>
+
+    <nav id="tabs">
+      <p class="group">이용자</p>
+      <button data-tab="reserve" class="on"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>예약하기</button>
+      <button data-tab="mine"><svg viewBox="0 0 24 24"><path d="M5 4h14v17l-7-4-7 4z"/></svg>내 예약</button>
+      <button data-tab="schedule"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg>예약 현황</button>
+      <p class="group admin">관리자</p>
+      <button data-tab="stats" class="admin"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>대시보드</button>
+      <button data-tab="desk" class="admin"><svg viewBox="0 0 24 24"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg>입실 관리</button>
+      <button data-tab="find" class="admin"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>예약 검색</button>
+      <button data-tab="manage" class="admin"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="17" r="2"/></svg>합주실·장비</button>
+    </nav>
+
+    <div class="who">
+      <span class="avatar" id="avatar">?</span>
+      <span class="who-text"><b id="meName"></b><small id="meRole"></small></span>
+      <button type="button" id="btnLogout" class="logout" title="로그아웃">로그아웃</button>
+    </div>
+  </aside>
+
+  <main>
+    <header class="top">
+      <div>
+        <h1 id="pageTitle">합주실 예약</h1>
+        <p id="pageSub">날짜와 시간을 고르면 비어 있는 합주실을 보여드려요.</p>
+      </div>
+      <div class="today" id="today"></div>
+    </header>
+
+    <!-- 예약하기 -->
+    <section id="reserve" class="tab on">
+      <div class="book">
+        <form class="book-panel" id="bookForm" onsubmit="return false">
+          <h2>함께 연주할 시간을 잡아 보세요</h2>
+          <p class="lead">원하는 날짜를 고르고, 시작·종료 시각과 인원을 정하면 그 시간에 비어 있는 합주실과 장비를 바로 보여드려요.</p>
+
+          <div class="cal">
+            <div class="cal-head">
+              <button type="button" class="cal-nav" id="calPrev" aria-label="이전 달">‹</button>
+              <b id="calTitle"></b>
+              <button type="button" class="cal-nav" id="calNext" aria-label="다음 달">›</button>
+            </div>
+            <div class="cal-grid" id="calGrid"></div>
+          </div>
+          <input type="hidden" id="rDate">
+
+          <div class="fields">
+            <label>시작<select id="rStart"></select></label>
+            <label>종료<select id="rEnd"></select></label>
+            <label>인원
+              <span class="stepper"><button type="button" data-step="-1">−</button><input type="number" id="rPeople" min="1" value="3"><button type="button" data-step="1">+</button></span>
+            </label>
+          </div>
+          <button class="btn-ivory" id="btnSearch" type="button">빈 합주실 찾기</button>
+          <p class="rules">운영 09:00–24:00, 30분 단위로 1–4시간까지 예약할 수 있어요. 미래 예약은 한 사람당 3건까지예요. 결제는 예약할 때 바로 하고, 취소는 시작 3시간 전까지 가능해요 (24시간 전까지 전액, 그 뒤 50% 환불).</p>
+        </form>
+
+        <div class="book-result">
+          <div id="emptyResult" class="empty">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+            <p>왼쪽에서 날짜와 시간을 고르고<br>‘빈 합주실 찾기’를 누르세요.</p>
+          </div>
+          <div id="searchResult" class="hidden">
+            <div class="panel">
+              <div class="panel-head"><h3>합주실</h3><span class="muted" id="slotText"></span></div>
+              <div id="roomList" class="rooms"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head"><h3>장비 추가</h3><span class="muted">이 시간에 빌릴 수 있는 수량</span></div>
+              <div id="gearTable" class="gear"></div>
+            </div>
+            <div class="receipt">
+              <div id="feeBox"><p class="muted">합주실을 선택하면 요금이 계산돼요.</p></div>
+              <div class="pay-col">
+                <label class="pay-row">결제 수단 <select id="rPay"><option value="CARD">카드</option><option value="EASY_PAY">간편결제</option></select></label>
+                <button class="btn-garnet" id="btnReserve" disabled>결제하고 예약하기</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 내 예약 -->
+    <section id="mine" class="tab">
+      <div class="panel">
+        <div class="panel-head"><h3 id="mineInfo">내 예약</h3><span class="muted">최근 예약부터</span></div>
+        <table id="mineTable"></table>
+        <div class="pager"><button id="minePrev">이전</button><span class="page-no" id="minePage">1</span><button id="mineNext">다음</button></div>
+      </div>
+    </section>
+
+    <!-- 예약 현황표 -->
+    <section id="schedule" class="tab">
+      <div class="panel">
+        <div class="panel-head">
+          <h3>합주실별 예약 현황</h3>
+          <div class="row"><button class="icon-btn" id="sPrev">‹</button><input type="date" id="sDate"><button class="icon-btn" id="sNext">›</button></div>
+        </div>
+        <div id="timeline"></div>
+        <div class="legend"><span class="st RESERVED">예약</span><span class="st CHECKED_IN">입실</span><span class="st COMPLETED">이용완료</span></div>
+      </div>
+    </section>
+
+    <!-- 대시보드 (관리자) -->
+    <section id="stats" class="tab">
+      <div class="toolbar">
+        <div class="seg" id="statRange">
+          <button data-days="30">최근 30일</button><button data-days="90">최근 3개월</button><button data-days="180" class="on">최근 6개월</button><button data-days="365">최근 1년</button>
+        </div>
+        <div class="row"><input type="date" id="stFrom"><span class="muted">~</span><input type="date" id="stTo"><button class="btn-garnet small" id="btnStats">조회</button></div>
+      </div>
+      <div class="kpis" id="kpis"></div>
+      <div class="grid-main">
+        <div class="panel"><div class="panel-head"><h3>월별 매출</h3><span class="muted">결제 − 환불, 이용월 기준</span></div><div id="chMonthly" class="cols"></div></div>
+        <div class="panel"><div class="panel-head"><h3>장비별 대여</h3></div><div id="chEquip"></div></div>
+      </div>
+      <div class="grid-main">
+        <div class="panel"><div class="panel-head"><h3>합주실 · 요일별 이용률</h3><span class="muted">운영 15시간 대비</span></div><table id="utilTable" class="heat"></table></div>
+        <div class="panel"><div class="panel-head"><h3>월별 취소율 · 미입실률</h3><span class="muted">미입실: 결제했지만 오지 않음</span></div><div id="chNoShow"></div></div>
+      </div>
+      <div class="panel"><div class="panel-head"><h3>시작 시각별 예약</h3><span class="muted">취소 제외</span></div><div id="chHourly" class="cols short"></div></div>
+    </section>
+
+    <!-- 입실 관리 (관리자) -->
+    <section id="desk" class="tab">
+      <div class="toolbar">
+        <div class="row"><button class="icon-btn" id="dPrev">‹</button><input type="date" id="dDate"><button class="icon-btn" id="dNext">›</button></div>
+        <button class="btn-garnet" id="btnClose">이용 종료 일괄 마감</button>
+      </div>
+      <div class="kpis small" id="deskKpis"></div>
+      <div id="closeResult"></div>
+      <div class="panel">
+        <div class="panel-head"><h3>이 날의 예약</h3><span class="muted">선결제라 입실하지 않은 예약도 이용 시간이 끝나면 환불 없이 이용 완료로 마감돼요.</span></div>
+        <table id="deskTable"></table>
+      </div>
+    </section>
+
+    <!-- 예약 검색 (관리자) -->
+    <section id="find" class="tab">
+      <div class="chips" id="fChips">
+        <button data-status="" class="on">전체</button><button data-status="RESERVED">예약</button><button data-status="CHECKED_IN">입실</button><button data-status="COMPLETED">이용완료</button><button data-status="CANCELLED">취소</button>
+      </div>
+      <div class="panel">
+        <div class="filters">
+          <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="fName" placeholder="이용자 이름으로 검색 (예: 이용자1)"></label>
+          <select id="fRoom"><option value="">모든 합주실</option></select>
+          <input type="date" id="fFrom"><span class="muted">~</span><input type="date" id="fTo">
+          <select id="fSort"><option value="start">시작 시각순</option><option value="room">합주실순</option><option value="user">이용자순</option><option value="status">상태순</option></select>
+          <button class="btn-garnet small" id="btnFind">검색</button>
+        </div>
+        <table id="findTable"></table>
+        <div class="pager"><button id="findPrev">이전</button><span class="page-no" id="findPage">1</span><button id="findNext">다음</button></div>
+      </div>
+    </section>
+
+    <!-- 합주실·장비 (관리자) -->
+    <section id="manage" class="tab">
+      <div class="grid-main even">
+        <div class="panel">
+          <div class="panel-head"><h3>합주실</h3><span class="muted">점검으로 바꾸면 검색과 예약에서 빠져요</span></div>
+          <table id="roomAdmin"></table>
+          <div class="add-row">
+            <input id="nrName" placeholder="새 합주실 이름 (예: F룸)">
+            <input id="nrCap" type="number" placeholder="수용 인원">
+            <input id="nrRate" type="number" placeholder="시간당 요금">
+            <button class="btn-garnet small" id="btnAddRoom">합주실 추가</button>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>장비</h3><span class="muted">보유 수량을 바꾸고 저장하세요</span></div>
+          <table id="eqAdmin"></table>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" role="status"></div>
+<div id="modal" class="hidden"><div class="box"><div class="panel-head"><h3>예약 처리 이력</h3><button class="icon-btn" id="modalClose" aria-label="닫기">✕</button></div><table id="histTable"></table></div></div>
+<script src="app.js"></script>
+</body>
+</html>

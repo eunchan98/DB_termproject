@@ -1,0 +1,25 @@
+{
+  "name": "jamroom",
+  "version": "1.0.0",
+  "private": true,
+  "description": "JamRoom - 합주실 시간 예약 및 장비 대여 관리 시스템 (데이터베이스 텀프로젝트)",
+  "type": "commonjs",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "dev": "tsx server.ts",
+    "cli": "node dist/scripts/cli.js",
+    "db:init": "node dist/scripts/cli.js db-init"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.17.0",
+    "@types/pg": "^8.11.10",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
