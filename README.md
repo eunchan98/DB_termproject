@@ -98,14 +98,15 @@ D=$(date -d "+20 days" +%F)     # 예: 2027-01-09
 
 ### 1. 정상 실행과 결과 검증
 
-웹에서 user1로 로그인 → `D` 날짜 19:00~21:00, 3명 검색 → B룸 선택, 마이크 2개 추가 → 결제하고 예약하기 (결제 44,000원). CLI로도 같은 흐름을 실행하고 DB에 반영됐는지 확인할 수 있다.
+웹에서 user1로 로그인 → `D` 날짜 19:00~21:00, 3명 검색 → B룸 선택, 마이크 2개 추가 → 결제하고 예약하기 (결제 44,000원). 아래 CLI 명령은 같은 예약을 터미널에서 하는 것이므로 웹과 CLI 중 하나만 실행한다. 둘 다 해 보려면 사이에 `./jamroom db-init`으로 초기화하거나 다른 시간대를 고른다(같은 방·같은 시간이면 중복 예약으로 거부된다). 예약 번호는 변수 `RID`에 담아 다음 명령에서 그대로 쓴다.
 
 ```bash
 ./jamroom search --from "$D 19:00" --to "$D 21:00" --people 3
-./jamroom reserve --user 2 --room 2 --from "$D 19:00" --to "$D 21:00" --people 3 --gear 1:2
+OUT=$(./jamroom reserve --user 2 --room 2 --from "$D 19:00" --to "$D 21:00" --people 3 --gear 1:2); echo "$OUT"
+RID=$(echo "$OUT" | grep -o '예약번호 [0-9]*' | grep -o '[0-9]*')
 ./jamroom my --user 2
-# 결과 검증: 예약·장비·이력·결제가 각 1행 생겼는지 (<번호> = 위에서 나온 예약 번호)
-./jamroom q "SELECT (SELECT count(*) FROM reservation_equipment WHERE reservation_id=<번호>) AS equipment, (SELECT count(*) FROM reservation_history WHERE reservation_id=<번호>) AS history, (SELECT amount FROM payment WHERE reservation_id=<번호>) AS paid"
+# 결과 검증: 예약·장비·이력·결제가 각 1행 생겼는지
+./jamroom q "SELECT (SELECT count(*) FROM reservation_equipment WHERE reservation_id=$RID) AS equipment, (SELECT count(*) FROM reservation_history WHERE reservation_id=$RID) AS history, (SELECT amount FROM payment WHERE reservation_id=$RID) AS paid"
 ```
 
 ### 2. 동시 트랜잭션
@@ -118,8 +119,9 @@ D=$(date -d "+20 days" +%F)     # 예: 2027-01-09
 ./jamroom race gear --equipment 3 --qty 1 --from "$D 18:00" --to "$D 20:00" --users 5:1,6:5
 
 # 같은 예약을 동시에 두 번 취소 → 취소·환불은 1번만
-./jamroom reserve --user 13 --room 1 --from "$D 10:00" --to "$D 12:00" --people 2 --gear 2:1
-./jamroom race cancel --user 13 --id <위에서 나온 예약 번호>
+OUT=$(./jamroom reserve --user 13 --room 1 --from "$D 10:00" --to "$D 12:00" --people 2 --gear 2:1); echo "$OUT"
+CID=$(echo "$OUT" | grep -o '예약번호 [0-9]*' | grep -o '[0-9]*')
+./jamroom race cancel --user 13 --id "$CID"
 ```
 
 ### 3. 잘못된 입력
@@ -130,7 +132,9 @@ D=$(date -d "+20 days" +%F)     # 예: 2027-01-09
 # 방별 최대 수량 초과 (E룸 일렉기타 최대 2대) → 트리거 trg_equipment_limit (23514)
 ./jamroom reserve --user 9 --room 5 --from "$D 16:00" --to "$D 18:00" --people 3 --gear 6:3
 # 이미 결제된 예약에 두 번째 결제 → UNIQUE (23505)
-./jamroom try "INSERT INTO payment (reservation_id, amount) VALUES (<1번의 예약 번호>, 10000)"
+# RID는 1번에서 CLI로 예약한 번호. 1번을 웹으로 했다면 가장 최근 예약 번호를 쓴다
+RID=${RID:-$(./jamroom q "SELECT max(reservation_id) FROM payment" | tail -1 | tr -d ' ')}
+./jamroom try "INSERT INTO payment (reservation_id, amount) VALUES ($RID, 10000)"
 ```
 
 ### 4. 실행 중 중단과 롤백
@@ -145,8 +149,10 @@ JAMROOM_PAUSE_AFTER=reservation ./jamroom reserve --user 8 --room 2 --from "$D 1
 ### 그 밖의 명령
 
 ```bash
-./jamroom demo-setup                       # 입실·마감 시연용 예약 만들기 (09:15~23:00 사이에 실행)
-./jamroom checkin --admin 1 --id <번호>     # 입실 확인 (두 번째는 거부)
+OUT=$(./jamroom demo-setup); echo "$OUT"   # 입실·마감 시연용 예약 만들기 (09:15~23:00 사이에 실행)
+KID=$(echo "$OUT" | grep -o '입실 시연용: 예약 [0-9]*' | grep -o '[0-9]*$')
+./jamroom checkin --admin 1 --id "$KID"     # 입실 확인
+./jamroom checkin --admin 1 --id "$KID"     # 같은 예약 두 번째 입실 확인은 거부
 ./jamroom close --admin 1                   # 이용 시간이 끝난 예약 일괄 마감 (미입실 포함)
 ./jamroom explain                           # 인덱스 유무 실행 계획 비교 (EXPLAIN ANALYZE)
 bash scripts/run_tests.sh                   # 테스트 18개 자동 실행 (시작과 끝에 DB 초기화, 실패가 있으면 종료 코드 1)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # JamRoom 테스트 18개 자동 실행 (명세서 Test 시트의 TEST-01 ~ TEST-18)
-# 사용법: bash scripts/run_tests.sh      ※ 시작과 끝에 db-init으로 DB를 초기화한다
+# 사용법: bash scripts/run_tests.sh      ※ 시작과 끝(Ctrl+C로 중단할 때 포함)에 db-init으로 DB를 초기화한다
 cd "$(dirname "$0")/.."
 export TZ=Asia/Seoul   # 서버 시간대와 상관없이 한국 시간 기준
 J=./jamroom
@@ -13,7 +13,11 @@ hdr() { echo; echo "============================================================
 cnt_all() { val "SELECT (SELECT count(*) FROM reservation) || '/' || (SELECT count(*) FROM reservation_equipment) || '/' || (SELECT count(*) FROM reservation_history) || '/' || (SELECT count(*) FROM payment)"; }
 
 hdr "준비: DB 초기화"
-$J db-init
+$J db-init || { echo "db-init 실패: DB 접속 정보(.env)를 확인하세요"; exit 2; }
+
+# 도중에 Ctrl+C로 멈춰도 해제했던 운영시간 CHECK와 초기 데이터를 되돌린다
+restore_on_abort() { echo; echo "중단됨: DB를 초기 상태로 되돌립니다"; $J db-init > /dev/null && echo "db-init 완료" || echo "db-init 실패: ./jamroom db-init 을 직접 실행하세요"; exit 130; }
+trap restore_on_abort INT TERM
 
 # 지금 시각(KST)이 운영시간 안이 아니면, '곧 시작' 예약이 필요한 TEST-08·10만을 위해 운영시간 CHECK를 잠시 해제
 H=$(date +%H)
@@ -256,7 +260,8 @@ echo "행 수 (room/reservation/reservation_equipment): 전 $B → 후 $A"
   && ok "합주실 이름 중복·예약 장비 PK 중복은 23505, 없는 이용자·장비 참조는 23503으로 거부, 행 수 변화 없음" || ng "B=$B A=$A"
 
 hdr "정리: DB 초기화 (테스트 중 해제한 운영시간 제약과 초기 데이터를 원래대로)"
-$J db-init > /dev/null && echo "db-init 완료"
+trap - INT TERM
+if $J db-init > /dev/null; then echo "db-init 완료"; else echo "db-init 실패: ./jamroom db-init 을 직접 실행하세요"; FAIL=$((FAIL+1)); fi
 
 hdr "결과: PASS $PASS / FAIL $FAIL"
-[ "$FAIL" -eq 0 ]       # 실패한 테스트가 있으면 종료 코드 1
+[ "$FAIL" -eq 0 ]       # 실패한 테스트(또는 마지막 초기화 실패)가 있으면 종료 코드 1
