@@ -4,6 +4,10 @@
 
 합주실을 30분 단위로 예약하면서 장비를 함께 빌리고 바로 결제(모의 결제)하는 웹 시스템이다. 같은 방의 시간 겹침, 장비 초과 대여, 예약·결제의 반쪽 저장, 이중 환불은 PostgreSQL의 제약조건(EXCLUDE, CHECK, UNIQUE, 트리거)과 트랜잭션·행 잠금으로 막는다. 이용자는 예약·결제·취소(환불)를 하고, 관리자는 입실 확인, 이용 종료 마감, 합주실·장비 관리, 통계 조회를 한다.
 
+## 왜 이 주제인가
+
+합주실 예약 서비스는 이미 많지만, 대부분은 방 예약만 온라인으로 받고 추가 악기(기타앰프, 키보드, 통기타, 베이스 등) 대여는 따로 전화나 메신저로 문의해 현장에서 따로 결제해야 한다. 그래서 가 보면 장비가 이미 다른 방에 나가 있거나, 방 요금과 장비 요금을 따로 정산해야 하는 번거로움이 생긴다. JamRoom은 방 예약, 장비 대여, 결제를 한 번의 예약으로 합쳤다. 예약 화면에서 시간대별 장비 남은 수량을 보여 주고, 방 요금과 장비 대여료를 합산해 한 번에 결제하며, 취소하면 규칙에 따라 한 번에 환불한다. 하나로 합친 만큼 방·장비·결제가 반드시 함께 저장되거나 함께 취소되어야 하고, 여러 사람이 같은 방이나 장비를 동시에 잡아도 어긋나면 안 된다. 이것을 DB 트랜잭션과 제약조건으로 보장하는 것이 이 프로젝트의 핵심이다.
+
 ## 실행 환경
 
 | 항목 | 내용 |
@@ -17,14 +21,32 @@
 ## 저장소 구성
 
 ```
-README.md
-docs/      JamRoom_user-scenario.md, JamRoom_erd.pdf, JamRoom_spec.xlsx,
-           JamRoom_report.tex, JamRoom_report.pdf, 보고서 그림(*.png)
-sql/       schema.sql (테이블 8개, 제약조건, 트리거, 인덱스), seed.sql (가상 데이터)
-src/       응용 프로그램 (package.json, server.ts, lib/, public/, scripts/, setup.sh)
-           src/db 는 ../sql 을 가리키는 링크 (./jamroom db-init 이 sql/ 파일을 읽는다)
-slides/    발표자료 PDF
-.env.example  접속 정보 형식 (비밀번호 자리는 비어 있음)
+저장소/
+├─ README.md
+├─ docs/
+│   ├─ JamRoom_user-scenario.md      사용자 시나리오
+│   ├─ JamRoom_erd.pdf               ERD
+│   ├─ JamRoom_spec.xlsx             요구사항·기능·함수·질의·테스트 명세
+│   ├─ JamRoom_report.tex            최종 보고서 원본 (XeLaTeX)
+│   ├─ JamRoom_report.pdf            최종 보고서
+│   └─ *.png                         보고서 그림
+├─ sql/
+│   ├─ schema.sql                    테이블 8개, 제약조건, 트리거, 인덱스
+│   └─ seed.sql                      초기 데이터 (가상 데이터)
+├─ src/
+│   ├─ package.json                  라이브러리 목록
+│   ├─ server.ts                     웹 서버 (Express)
+│   ├─ lib/                          DB 연결, 트랜잭션, 질의(queries.ts), 업무 함수(service/)
+│   ├─ public/                       웹 화면 (HTML, CSS, JS)
+│   ├─ scripts/                      시연·테스트 CLI (cli.ts), 테스트 18개 (run_tests.sh)
+│   ├─ tools/                        명세서 SQL → queries.ts 생성 스크립트
+│   ├─ setup.sh                      실습 서버 설치·실행 스크립트
+│   ├─ jamroom                       CLI 실행 파일
+│   └─ db → ../sql                   sql/ 폴더 링크 (./jamroom db-init이 읽음)
+├─ slides/
+│   └─ JamRoom_slides.pdf            발표자료
+├─ .env.example                      접속 정보 형식 (비밀번호 자리는 비어 있음)
+└─ .gitignore                        .env, node_modules, dist 등 제외
 ```
 
 ## 실행 절차
